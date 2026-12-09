@@ -4,7 +4,6 @@
   import svgpath from "svgpath";
 
   const SVG_NS = "http://www.w3.org/2000/svg";
-  const MORPH_DURATION = "2s";
   const FRAME_COUNT = 17;
   const MORPH_OPTIONS = { maxSegmentLength: 20 };
   const STYLE_PROPERTIES = [
@@ -22,6 +21,9 @@
 
   let startFile = $state(null);
   let endFile = $state(null);
+  let loopEnabled = $state(true);
+  let transitionSeconds = $state(2);
+  let pitStopSeconds = $state(2);
   let status = $state("");
   let generating = $state(false);
   let previewUrl = $state("");
@@ -30,6 +32,8 @@
   let endPreviewUrl = $state("");
   let enlargedSource = $state(null);
   let sourceDialog;
+  let generatedSvg = "";
+  let generatedName = "";
 
   onDestroy(() => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -62,6 +66,7 @@
   }
 
   function setSourceFile(which, file) {
+    invalidateGenerated();
     if (which === "start") {
       if (enlargedSource?.src === startPreviewUrl) closeSourcePreview();
       if (startPreviewUrl) URL.revokeObjectURL(startPreviewUrl);
@@ -73,6 +78,15 @@
       endFile = file;
       endPreviewUrl = file ? URL.createObjectURL(file) : "";
     }
+  }
+
+  function invalidateGenerated() {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = "";
+    previewName = "";
+    generatedSvg = "";
+    generatedName = "";
+    status = "";
   }
 
   function openSourcePreview(src, name) {
@@ -223,6 +237,51 @@
     return { shapes, background };
   }
 
+  function cloneForExactOverlay(svg, prefix) {
+    const clone = svg.cloneNode(true);
+    const sourceWidth = Number.parseFloat(clone.getAttribute("width")) || 1024;
+    const sourceHeight = Number.parseFloat(clone.getAttribute("height")) || 1024;
+    clone.querySelectorAll("script, foreignObject, metadata, namedview").forEach((node) => node.remove());
+
+    const elements = [clone, ...clone.querySelectorAll("*")];
+    const ids = new Map();
+    for (const element of elements) {
+      if (!element.id) continue;
+      const originalId = element.id;
+      const replacement = `${prefix}-${originalId}`;
+      ids.set(originalId, replacement);
+      element.id = replacement;
+    }
+
+    for (const element of elements) {
+      for (const attribute of [...element.attributes]) {
+        if (/^on/i.test(attribute.name) || /javascript:/i.test(attribute.value)) {
+          element.removeAttribute(attribute.name);
+          continue;
+        }
+        const value = attribute.value
+          .replace(/url\(\s*["']?#([^)'" )]+)["']?\s*\)/g, (match, id) => `url(#${ids.get(id) ?? id})`)
+          .replace(/^#(.+)$/, (match, id) => `#${ids.get(id) ?? id}`);
+        element.setAttribute(attribute.name, value);
+      }
+      if (element.localName === "style") {
+        element.textContent = element.textContent.replace(/#([\w.-]+)/g, (match, id) =>
+          ids.has(id) ? `#${ids.get(id)}` : match,
+        );
+      }
+    }
+
+    if (!clone.hasAttribute("viewBox")) {
+      clone.setAttribute("viewBox", `0 0 ${sourceWidth} ${sourceHeight}`);
+    }
+    clone.setAttribute("x", "0");
+    clone.setAttribute("y", "0");
+    clone.setAttribute("width", "1024");
+    clone.setAttribute("height", "1024");
+    clone.setAttribute("preserveAspectRatio", "xMidYMid meet");
+    return clone;
+  }
+
   function matchShapes(fromShapes, toShapes) {
     const pairs = [];
     const usedFrom = new Set();
@@ -261,17 +320,51 @@
     return pairs;
   }
 
-  function addStyleAnimations(output, path, from, to) {
+  function setAnimationTiming(animation, seconds, loop, pitStop) {
+    animation.setAttribute("dur", `${loop ? seconds * 2 + pitStop * 2 : seconds}s`);
+    animation.setAttribute("begin", `${pitStop}s`);
+    animation.setAttribute("fill", "freeze");
+    if (loop) animation.setAttribute("repeatCount", "indefinite");
+  }
+
+  function formatKeyTime(value) {
+    return Number(value.toFixed(6)).toString();
+  }
+
+  function getLoopAttributeTimeline(from, to, seconds, pitStop) {
+    if (pitStop === 0) {
+      return { values: [from, to, from], keyTimes: ["0", "0.5", "1"] };
+    }
+
+    const cycleDuration = seconds * 2 + pitStop * 2;
+    return {
+      values: [from, to, to, from, from],
+      keyTimes: [
+        "0",
+        formatKeyTime(seconds / cycleDuration),
+        formatKeyTime((seconds + pitStop) / cycleDuration),
+        formatKeyTime((seconds * 2 + pitStop) / cycleDuration),
+        "1",
+      ],
+    };
+  }
+
+  function addStyleAnimations(output, path, from, to, seconds, loop, pitStop) {
     for (const property of STYLE_PROPERTIES) {
       const fromValue = from?.style[property];
       const toValue = to?.style[property];
       if (!fromValue || !toValue || fromValue === toValue) continue;
       const animation = output.createElementNS(SVG_NS, "animate");
       animation.setAttribute("attributeName", property);
-      animation.setAttribute("from", fromValue);
-      animation.setAttribute("to", toValue);
-      animation.setAttribute("dur", MORPH_DURATION);
-      animation.setAttribute("fill", "remove");
+      if (loop) {
+        const timeline = getLoopAttributeTimeline(fromValue, toValue, seconds, pitStop);
+        animation.setAttribute("values", timeline.values.join(";"));
+        animation.setAttribute("keyTimes", timeline.keyTimes.join(";"));
+      } else {
+        animation.setAttribute("from", fromValue);
+        animation.setAttribute("to", toValue);
+      }
+      setAnimationTiming(animation, seconds, loop, pitStop);
       path.append(animation);
     }
   }
@@ -283,7 +376,7 @@
     });
   }
 
-  async function createAnimation(start, end) {
+  async function createAnimation(start, end, seconds, loop, pitStop) {
     const [startSvg, endSvg] = await Promise.all([readSvg(start), readSvg(end)]);
     const from = extractShapes(startSvg);
     const to = extractShapes(endSvg);
@@ -295,28 +388,33 @@
     root.setAttribute("role", "img");
     root.setAttribute("aria-label", `${start.name} transitions to ${end.name}`);
 
+    const fromBackground = from.background ?? "none";
+    const toBackground = to.background ?? "none";
     const background = output.createElementNS(SVG_NS, "rect");
     background.setAttribute("width", "1024");
     background.setAttribute("height", "1024");
-    background.setAttribute("fill", to.background ?? from.background ?? "none");
-    if (from.background && to.background && from.background !== to.background) {
+    background.setAttribute("fill", fromBackground);
+    if (fromBackground !== toBackground) {
       const animation = output.createElementNS(SVG_NS, "animate");
       animation.setAttribute("attributeName", "fill");
-      animation.setAttribute("from", from.background);
-      animation.setAttribute("to", to.background);
-      animation.setAttribute("dur", MORPH_DURATION);
-      animation.setAttribute("fill", "remove");
+      if (loop) {
+        const timeline = getLoopAttributeTimeline(fromBackground, toBackground, seconds, pitStop);
+        animation.setAttribute("values", timeline.values.join(";"));
+        animation.setAttribute("keyTimes", timeline.keyTimes.join(";"));
+      } else {
+        animation.setAttribute("from", fromBackground);
+        animation.setAttribute("to", toBackground);
+      }
+      setAnimationTiming(animation, seconds, loop, pitStop);
       background.append(animation);
     }
     root.append(background);
 
     const pairs = matchShapes(from.shapes, to.shapes);
-    const keyTimes = [];
-    const valuesByProgress = Array.from({ length: FRAME_COUNT }, (_, index) => {
-      const progress = 0.001 + (0.998 * index) / (FRAME_COUNT - 1);
-      keyTimes.push((index / (FRAME_COUNT - 1)).toFixed(4));
-      return progress;
-    }).join(";");
+    const progresses = Array.from(
+      { length: FRAME_COUNT },
+      (_, index) => 0.001 + (0.998 * index) / (FRAME_COUNT - 1),
+    );
 
     for (const pair of pairs) {
       const anchor = pair.from ?? pair.to;
@@ -326,15 +424,33 @@
         : pair.from
           ? toCircle(pair.from.path, anchor.center[0], anchor.center[1], radius, MORPH_OPTIONS)
           : fromCircle(anchor.center[0], anchor.center[1], radius, pair.to.path, MORPH_OPTIONS);
-      const values = valuesByProgress
-        .split(";")
-        .map(Number)
-        .map((progress) => roundPathCoordinates(interpolator(progress)));
+      const forwardValues = progresses.map((progress) => roundPathCoordinates(interpolator(progress)));
+      let values = forwardValues;
+      let keyTimes = values.map((_, index) => (index / (values.length - 1)).toFixed(4));
+      if (loop) {
+        values = [...forwardValues, ...forwardValues.slice(0, -1).reverse()];
+        if (pitStop > 0) {
+          const cycleDuration = seconds * 2 + pitStop * 2;
+          values.splice(FRAME_COUNT, 0, forwardValues[FRAME_COUNT - 1]);
+          values.push(forwardValues[0]);
+          keyTimes = [
+            ...forwardValues.map((_, index) =>
+              formatKeyTime((seconds * index) / ((FRAME_COUNT - 1) * cycleDuration))),
+            formatKeyTime((seconds + pitStop) / cycleDuration),
+            ...Array.from({ length: FRAME_COUNT - 1 }, (_, index) =>
+              formatKeyTime((seconds + pitStop + (seconds * (index + 1)) / (FRAME_COUNT - 1)) / cycleDuration)),
+            "1",
+          ];
+        } else {
+          keyTimes = values.map((_, index) => (index / (values.length - 1)).toFixed(4));
+        }
+      }
       const path = output.createElementNS(SVG_NS, "path");
-      const finalStyle = pair.to?.style ?? pair.from.style;
-      path.setAttribute("d", pair.to?.path ?? values[values.length - 1]);
+      path.setAttribute("d", pair.from?.path ?? values[0]);
+      if (!pair.from && pair.to) path.setAttribute("opacity", "0");
       for (const property of STYLE_PROPERTIES) {
-        if (finalStyle[property]) path.setAttribute(property, finalStyle[property]);
+        const sourceStyle = pair.from?.style ?? pair.to.style;
+        if (sourceStyle[property]) path.setAttribute(property, sourceStyle[property]);
       }
 
       const animation = output.createElementNS(SVG_NS, "animate");
@@ -342,47 +458,169 @@
       animation.setAttribute("values", values.join(";"));
       animation.setAttribute("keyTimes", keyTimes.join(";"));
       animation.setAttribute("calcMode", "linear");
-      animation.setAttribute("dur", MORPH_DURATION);
-      animation.setAttribute("fill", pair.to ? "remove" : "freeze");
+      setAnimationTiming(animation, seconds, loop, pitStop);
       path.append(animation);
-      addStyleAnimations(output, path, pair.from, pair.to);
+      addStyleAnimations(output, path, pair.from, pair.to, seconds, loop, pitStop);
       if (pair.from && !pair.to) {
         const opacity = output.createElementNS(SVG_NS, "animate");
         opacity.setAttribute("attributeName", "opacity");
-        opacity.setAttribute("from", "1");
-        opacity.setAttribute("to", "0");
-        opacity.setAttribute("dur", MORPH_DURATION);
-        opacity.setAttribute("fill", "freeze");
+        if (loop) {
+          const timeline = getLoopAttributeTimeline("1", "0", seconds, pitStop);
+          opacity.setAttribute("values", timeline.values.join(";"));
+          opacity.setAttribute("keyTimes", timeline.keyTimes.join(";"));
+        } else {
+          opacity.setAttribute("from", "1");
+          opacity.setAttribute("to", "0");
+        }
+        setAnimationTiming(opacity, seconds, loop, pitStop);
+        path.append(opacity);
+      } else if (!pair.from && pair.to) {
+        const opacity = output.createElementNS(SVG_NS, "animate");
+        opacity.setAttribute("attributeName", "opacity");
+        if (loop) {
+          const timeline = getLoopAttributeTimeline("0", "1", seconds, pitStop);
+          opacity.setAttribute("values", timeline.values.join(";"));
+          opacity.setAttribute("keyTimes", timeline.keyTimes.join(";"));
+        } else {
+          opacity.setAttribute("from", "0");
+          opacity.setAttribute("to", "1");
+        }
+        setAnimationTiming(opacity, seconds, loop, pitStop);
         path.append(opacity);
       }
+
+      if (!loop && pair.to) {
+        const exactTarget = output.createElementNS(SVG_NS, "set");
+        exactTarget.setAttribute("attributeName", "d");
+        exactTarget.setAttribute("to", pair.to.path);
+        exactTarget.setAttribute("begin", `${pitStop + seconds + 0.001}s`);
+        exactTarget.setAttribute("fill", "freeze");
+        path.append(exactTarget);
+      }
       root.append(path);
+    }
+
+    if (loop && pitStop > 0) {
+      const cycleDuration = seconds * 2 + pitStop * 2;
+      const sourceOverlay = output.createElementNS(SVG_NS, "g");
+      sourceOverlay.setAttribute("opacity", "1");
+      sourceOverlay.append(output.importNode(cloneForExactOverlay(startSvg, "source"), true));
+      const sourceVisibility = output.createElementNS(SVG_NS, "animate");
+      sourceVisibility.setAttribute("attributeName", "opacity");
+      sourceVisibility.setAttribute("values", "0;1;1");
+      sourceVisibility.setAttribute(
+        "keyTimes",
+        `0;${formatKeyTime((seconds * 2 + pitStop) / cycleDuration)};1`,
+      );
+      sourceVisibility.setAttribute("calcMode", "discrete");
+      sourceVisibility.setAttribute("dur", `${cycleDuration}s`);
+      sourceVisibility.setAttribute("begin", `${pitStop}s`);
+      sourceVisibility.setAttribute("repeatCount", "indefinite");
+      sourceVisibility.setAttribute("fill", "freeze");
+      sourceOverlay.append(sourceVisibility);
+      root.append(sourceOverlay);
+
+      const targetOverlay = output.createElementNS(SVG_NS, "g");
+      targetOverlay.setAttribute("opacity", "0");
+      targetOverlay.append(output.importNode(cloneForExactOverlay(endSvg, "target"), true));
+      const targetVisibility = output.createElementNS(SVG_NS, "animate");
+      targetVisibility.setAttribute("attributeName", "opacity");
+      targetVisibility.setAttribute("values", "0;1;0;0");
+      targetVisibility.setAttribute(
+        "keyTimes",
+        `0;${formatKeyTime(seconds / cycleDuration)};${formatKeyTime((seconds + pitStop) / cycleDuration)};1`,
+      );
+      targetVisibility.setAttribute("calcMode", "discrete");
+      targetVisibility.setAttribute("dur", `${cycleDuration}s`);
+      targetVisibility.setAttribute("begin", `${pitStop}s`);
+      targetVisibility.setAttribute("repeatCount", "indefinite");
+      targetVisibility.setAttribute("fill", "freeze");
+      targetOverlay.append(targetVisibility);
+      root.append(targetOverlay);
+    } else if (!loop) {
+      if (pitStop > 0) {
+        const sourceOverlay = output.createElementNS(SVG_NS, "g");
+        sourceOverlay.setAttribute("opacity", "1");
+        sourceOverlay.append(output.importNode(cloneForExactOverlay(startSvg, "source"), true));
+        const hideSource = output.createElementNS(SVG_NS, "set");
+        hideSource.setAttribute("attributeName", "opacity");
+        hideSource.setAttribute("to", "0");
+        hideSource.setAttribute("begin", `${pitStop}s`);
+        hideSource.setAttribute("fill", "freeze");
+        sourceOverlay.append(hideSource);
+        root.append(sourceOverlay);
+      }
+
+      const targetOverlay = output.createElementNS(SVG_NS, "g");
+      targetOverlay.setAttribute("opacity", "0");
+      targetOverlay.append(output.importNode(cloneForExactOverlay(endSvg, "target"), true));
+      const showTarget = output.createElementNS(SVG_NS, "set");
+      showTarget.setAttribute("attributeName", "opacity");
+      showTarget.setAttribute("to", "1");
+      showTarget.setAttribute("begin", `${pitStop + seconds + 0.001}s`);
+      showTarget.setAttribute("fill", "freeze");
+      targetOverlay.append(showTarget);
+      root.append(targetOverlay);
     }
 
     return new XMLSerializer().serializeToString(output);
   }
 
-  async function generate(event) {
-    event.preventDefault();
-    status = "";
+  async function getGeneratedSvg() {
     if (!startFile || !endFile) {
-      status = "Choose both SVG files.";
-      return;
+      throw new Error("Choose both SVG files.");
+    }
+    if (!Number.isFinite(Number(transitionSeconds)) || Number(transitionSeconds) < 0.1) {
+      throw new Error("Transition duration must be at least 0.1 seconds.");
+    }
+    if (!Number.isFinite(Number(pitStopSeconds)) || Number(pitStopSeconds) < 0) {
+      throw new Error("Pit-stop duration must be zero or greater.");
     }
 
+    if (!generatedSvg) {
+      generatedSvg = await createAnimation(
+        startFile,
+        endFile,
+        Number(transitionSeconds),
+        loopEnabled,
+        Number(pitStopSeconds),
+      );
+      generatedName = `${startFile.name.replace(/\.svg$/i, "")}-to-${endFile.name.replace(/\.svg$/i, "")}.svg`;
+    }
+    return generatedSvg;
+  }
+
+  async function previewTransition(event) {
+    event.preventDefault();
+    status = "";
     generating = true;
     try {
-      const svg = await createAnimation(startFile, endFile);
+      const svg = await getGeneratedSvg();
       const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
       const previousUrl = previewUrl;
       previewUrl = url;
       previewName = `${startFile.name} to ${endFile.name}`;
       if (previousUrl) URL.revokeObjectURL(previousUrl);
+      status = "Animated preview ready.";
+    } catch (error) {
+      status = error.message;
+    } finally {
+      generating = false;
+    }
+  }
 
+  async function downloadTransition() {
+    status = "";
+    generating = true;
+    try {
+      const svg = await getGeneratedSvg();
+      const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
       const link = document.createElement("a");
       link.href = url;
-      link.download = `${startFile.name.replace(/\.svg$/i, "")}-to-${endFile.name.replace(/\.svg$/i, "")}.svg`;
+      link.download = generatedName;
       link.click();
-      status = "Animated preview ready; SVG downloaded.";
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      status = "Animated SVG downloaded.";
     } catch (error) {
       status = error.message;
     } finally {
@@ -401,7 +639,7 @@
   <p>Choose two SVGs to morph their shapes into one another and download a standalone animated SVG.</p>
 
   <div class="workspace">
-    <form onsubmit={generate}>
+    <form onsubmit={previewTransition}>
       <div class="source-row">
         <div class="source-control">
           <label for="start-image">Start image</label>
@@ -438,8 +676,40 @@
         {/if}
       </div>
 
+      <label class="loop-option">
+        <input type="checkbox" bind:checked={loopEnabled} onchange={invalidateGenerated} />
+        Loop forward and back
+      </label>
+
+      <label class="duration-option">
+        One-way duration (seconds)
+        <input
+          type="number"
+          min="0.1"
+          step="any"
+          bind:value={transitionSeconds}
+          onchange={invalidateGenerated}
+        />
+        <small>Each direction takes this long; looping doubles the full cycle.</small>
+      </label>
+
+      <label class="duration-option">
+        Pit-stop duration (seconds)
+        <input
+          type="number"
+          min="0"
+          step="any"
+          bind:value={pitStopSeconds}
+          onchange={invalidateGenerated}
+        />
+        <small>Pause before the first morph and at both ends when looping.</small>
+      </label>
+
       <button type="submit" disabled={generating}>
-        {generating ? "Generating…" : "Download animated SVG"}
+        Preview transformation
+      </button>
+      <button type="button" disabled={generating} onclick={downloadTransition}>
+        Download animated SVG
       </button>
     </form>
 
@@ -525,6 +795,27 @@
   .source-control input {
     width: 100%;
     min-width: 0;
+  }
+
+  .loop-option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+  }
+
+  .loop-option input {
+    margin: 0;
+  }
+
+  .duration-option {
+    display: grid;
+    gap: 8px;
+    font-weight: 600;
+  }
+
+  .duration-option input {
+    width: 120px;
   }
 
   .source-preview-button {
