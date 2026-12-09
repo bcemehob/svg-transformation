@@ -6,6 +6,7 @@
   import PreviewCard from "./components/PreviewCard.svelte";
   import SettingsCard from "./components/SettingsCard.svelte";
   import UploadCard from "./components/UploadCard.svelte";
+  import { createFileManager } from "./helpers/fileManager.js";
 
   const SVG_NS = "http://www.w3.org/2000/svg";
   const FRAME_COUNT = 7;
@@ -47,43 +48,14 @@
   });
 
   onMount(() => {
-    loadDefault("/img/elephant_ugly.svg", "elephant_ugly.svg")
-      .then((file) => setSourceFile("start", file))
+    fileManager.loadDefault("/img/elephant_ugly.svg", "elephant_ugly.svg")
+      .then((file) => fileManager.setSourceFile("start", file))
       .catch((error) => (status = `${error.message} Select both files manually if needed.`));
 
-    loadDefault("/img/flower-mark.svg", "flower-mark.svg")
-      .then((file) => setSourceFile("end", file))
+    fileManager.loadDefault("/img/flower-mark.svg", "flower-mark.svg")
+      .then((file) => fileManager.setSourceFile("end", file))
       .catch((error) => (status = `${error.message} Select both files manually if needed.`));
   });
-
-  async function loadDefault(path, name) {
-    const response = await fetch(path);
-    if (!response.ok) {
-      throw new Error(`Could not load ${name} (${response.status}).`);
-    }
-
-    return new File([await response.text()], name, { type: "image/svg+xml" });
-  }
-
-  function selectFile(which, event) {
-    const file = event.currentTarget.files?.[0] ?? null;
-    setSourceFile(which, file);
-  }
-
-  function setSourceFile(which, file) {
-    invalidateGenerated();
-    if (which === "start") {
-      if (enlargedSource?.src === startPreviewUrl) closeSourcePreview();
-      if (startPreviewUrl) URL.revokeObjectURL(startPreviewUrl);
-      startFile = file;
-      startPreviewUrl = file ? URL.createObjectURL(file) : "";
-    } else {
-      if (enlargedSource?.src === endPreviewUrl) closeSourcePreview();
-      if (endPreviewUrl) URL.revokeObjectURL(endPreviewUrl);
-      endFile = file;
-      endPreviewUrl = file ? URL.createObjectURL(file) : "";
-    }
-  }
 
   function invalidateGenerated() {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -98,12 +70,27 @@
 
   function openSourcePreview(src, name) {
     enlargedSource = { src, name };
-    sourceDialog.showModal();
   }
 
   function closeSourcePreview() {
     enlargedSource = null;
   }
+
+  const fileManager = createFileManager({
+    onFilesChanged: invalidateGenerated,
+    getPreviewUrl: (which) => (which === "start" ? startPreviewUrl : endPreviewUrl),
+    getEnlargedSource: () => enlargedSource,
+    closePreview: closeSourcePreview,
+    setSource: (which, file, previewUrl) => {
+      if (which === "start") {
+        startFile = file;
+        startPreviewUrl = previewUrl;
+      } else {
+        endFile = file;
+        endPreviewUrl = previewUrl;
+      }
+    },
+  });
 
   async function copyGeneratedSvg() {
     try {
@@ -112,17 +99,6 @@
     } catch (error) {
       copyStatus = `Could not copy SVG: ${error.message}`;
     }
-  }
-
-  async function readSvg(file) {
-    const text = await file.text();
-    const document = new DOMParser().parseFromString(text, "image/svg+xml");
-    const svg = document.documentElement;
-    if (svg.localName !== "svg" || document.querySelector("parsererror")) {
-      throw new Error(`${file.name} is not valid SVG.`);
-    }
-
-    return svg;
   }
 
   function getElementPath(element) {
@@ -389,7 +365,10 @@
   }
 
   async function createAnimation(start, end, seconds, loop, pitStop, maxSegmentLength) {
-    const [startSvg, endSvg] = await Promise.all([readSvg(start), readSvg(end)]);
+    const [startSvg, endSvg] = await Promise.all([
+      fileManager.readSvg(start),
+      fileManager.readSvg(end),
+    ]);
     const from = extractShapes(startSvg);
     const to = extractShapes(endSvg);
     const morphOptions = { maxSegmentLength };
@@ -662,7 +641,7 @@
         {endFile}
         {startPreviewUrl}
         {endPreviewUrl}
-        onFileSelect={selectFile}
+        onFileSelect={fileManager.selectFile}
         onPreviewSource={openSourcePreview}
       />
       <SettingsCard
