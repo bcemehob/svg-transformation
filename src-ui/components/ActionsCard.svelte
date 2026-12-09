@@ -5,8 +5,7 @@
   export let onDownload;
 </script>
 
-<section class="card" aria-labelledby="actions-heading">
-  <h2 id="actions-heading">Preview and download</h2>
+<section class="card">
   <form onsubmit={onPreview}>
     <div class="actions">
       <button type="submit" disabled={generating}>Preview</button>

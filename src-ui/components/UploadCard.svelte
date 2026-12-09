@@ -12,7 +12,7 @@
 </script>
 
 <section class="card" aria-labelledby="upload-heading">
-  <h2 id="upload-heading">SVG files</h2>
+  <h2 id="upload-heading">Files</h2>
   <div class="source-row">
     <div class="source-control">
       <label for="start-image">Start image</label>

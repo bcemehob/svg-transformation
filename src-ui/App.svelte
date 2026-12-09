@@ -672,6 +672,18 @@
         bind:maxSegmentLength
         onChange={invalidateGenerated}
       />
+    </div>
+    <div class="result-column">
+      <PreviewCard
+        {previewUrl}
+        {previewName}
+        {previewSizeKb}
+        {copyStatus}
+        {enlargedSource}
+        onCopy={copyGeneratedSvg}
+        onOpenPreview={openSourcePreview}
+        onClosePreview={closeSourcePreview}
+      />
       <ActionsCard
         {generating}
         {status}
@@ -679,16 +691,6 @@
         onDownload={downloadTransition}
       />
     </div>
-    <PreviewCard
-      {previewUrl}
-      {previewName}
-      {previewSizeKb}
-      {copyStatus}
-      {enlargedSource}
-      onCopy={copyGeneratedSvg}
-      onOpenPreview={openSourcePreview}
-      onClosePreview={closeSourcePreview}
-    />
   </div>
 </main>
 
@@ -724,6 +726,11 @@
   }
 
   .settings-column {
+    display: grid;
+    gap: 20px;
+  }
+
+  .result-column {
     display: grid;
     gap: 20px;
   }
