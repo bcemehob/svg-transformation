@@ -11,11 +11,11 @@
 
   <label class="loop-option">
     <input type="checkbox" bind:checked={loopEnabled} onchange={onChange} />
-    Loop forward and back
+    Loop
   </label>
 
   <label class="duration-option">
-    One-way duration (seconds)
+    Transform duration (seconds)
     <input
       type="number"
       min="0.1"
@@ -23,7 +23,6 @@
       bind:value={transitionSeconds}
       onchange={onChange}
     />
-    <small>Each direction takes this long; looping doubles the full cycle.</small>
   </label>
 
   <label class="duration-option">
@@ -35,7 +34,6 @@
       bind:value={pitStopSeconds}
       onchange={onChange}
     />
-    <small>Pause before the first morph and at both ends when looping.</small>
   </label>
 
   <label class="duration-option">
@@ -47,7 +45,7 @@
       bind:value={maxSegmentLength}
       onchange={onChange}
     />
-    <small>Lower gives smoother detail and larger files; higher reduces detail and size.</small>
+    <small>Lower is smoother transition and larger files.</small>
   </label>
 </section>
 

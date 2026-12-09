@@ -1,9 +1,8 @@
 <script>
-  export let startFile;
-  export let endFile;
-  export let startPreviewUrl;
-  export let endPreviewUrl;
-  export let onFileSelect;
+  export let files;
+  export let onAddFiles;
+  export let onRemoveFile;
+  export let onMoveFile;
   export let onPreviewSource;
 
   function formatFileSize(bytes) {
@@ -13,51 +12,63 @@
 
 <section class="card" aria-labelledby="upload-heading">
   <h2 id="upload-heading">Files</h2>
-  <div class="source-row">
-    <div class="source-control">
-      <label for="start-image">Start image</label>
-      <input
-        id="start-image"
-        type="file"
-        accept=".svg,image/svg+xml"
-        onchange={(event) => onFileSelect("start", event)}
-      />
-      <small>{startFile ? `${startFile.name} · ${formatFileSize(startFile.size)}` : "Loading default image…"}</small>
-    </div>
-    {#if startPreviewUrl}
-      <button
-        class="source-preview-button"
-        type="button"
-        aria-label={`Show larger preview of ${startFile.name}`}
-        onclick={() => onPreviewSource(startPreviewUrl, startFile.name)}
-      >
-        <img src={startPreviewUrl} alt="" />
-      </button>
-    {/if}
-  </div>
-
-  <div class="source-row">
-    <div class="source-control">
-      <label for="end-image">End image</label>
-      <input
-        id="end-image"
-        type="file"
-        accept=".svg,image/svg+xml"
-        onchange={(event) => onFileSelect("end", event)}
-      />
-      <small>{endFile ? `${endFile.name} · ${formatFileSize(endFile.size)}` : "Loading default image…"}</small>
-    </div>
-    {#if endPreviewUrl}
-      <button
-        class="source-preview-button"
-        type="button"
-        aria-label={`Show larger preview of ${endFile.name}`}
-        onclick={() => onPreviewSource(endPreviewUrl, endFile.name)}
-      >
-        <img src={endPreviewUrl} alt="" />
-      </button>
-    {/if}
-  </div>
+  <label for="svg-files">Add SVGs in transition order</label>
+  <input
+    id="svg-files"
+    type="file"
+    accept=".svg,image/svg+xml"
+    multiple
+    onchange={onAddFiles}
+  />
+  {#if files.length}
+    <ol class="file-list">
+      {#each files as source, index (source.previewUrl)}
+        <li class="file-row">
+          <button
+            class="source-preview-button"
+            type="button"
+            aria-label={`Show larger preview of ${source.file.name}`}
+            onclick={() => onPreviewSource(source.previewUrl, source.file.name)}
+          >
+            <img src={source.previewUrl} alt="" />
+          </button>
+          <div class="file-details">
+            <strong>{index + 1}. {source.file.name}</strong>
+            <small>{formatFileSize(source.file.size)}</small>
+            <div class="file-actions">
+              <button
+                type="button"
+                aria-label={`Move ${source.file.name} up`}
+                title="Move up"
+                disabled={index === 0}
+                onclick={() => onMoveFile(index, -1)}
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                aria-label={`Move ${source.file.name} down`}
+                title="Move down"
+                disabled={index === files.length - 1}
+                onclick={() => onMoveFile(index, 1)}
+              >
+                ↓
+              </button>
+              <button
+                type="button"
+                aria-label={`Remove ${source.file.name}`}
+                onclick={() => onRemoveFile(index)}
+              >
+                Remove
+              </button>
+            </div>
+          </div>
+        </li>
+      {/each}
+    </ol>
+  {:else}
+    <small>Loading default SVGs…</small>
+  {/if}
 </section>
 
 <style>
@@ -74,26 +85,23 @@
     margin: 0;
   }
 
-  .source-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 96px;
-    gap: 12px;
-    align-items: center;
-  }
-
-  .source-control {
-    display: grid;
-    min-width: 0;
-    gap: 8px;
-  }
-
-  .source-control label {
+  label {
     font-weight: 600;
   }
 
-  .source-control input {
-    width: 100%;
-    min-width: 0;
+  .file-list {
+    display: grid;
+    gap: 16px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .file-row {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    gap: 12px;
+    align-items: center;
   }
 
   .source-preview-button {
@@ -112,5 +120,26 @@
     width: 100%;
     height: 100%;
     object-fit: contain;
+  }
+
+  .file-details {
+    display: grid;
+    min-width: 0;
+    gap: 6px;
+  }
+
+  .file-details strong {
+    overflow-wrap: anywhere;
+  }
+
+  .file-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .file-actions button {
+    padding: 4px 8px;
+    font-size: 0.875rem;
   }
 </style>

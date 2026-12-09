@@ -7,8 +7,7 @@
   import { createFileManager } from "./helpers/fileManager.js";
   import { createAnimation } from "./helpers/svgTransformer.js";
 
-  let startFile = $state(null);
-  let endFile = $state(null);
+  let sourceFiles = $state([]);
   let loopEnabled = $state(true);
   let transitionSeconds = $state(1);
   let pitStopSeconds = $state(2);
@@ -19,26 +18,31 @@
   let previewUrl = $state("");
   let previewName = $state("");
   let previewSizeKb = $state("");
-  let startPreviewUrl = $state("");
-  let endPreviewUrl = $state("");
   let enlargedSource = $state(null);
   let generatedSvg = $state("");
   let generatedName = "";
 
   onDestroy(() => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
-    if (startPreviewUrl) URL.revokeObjectURL(startPreviewUrl);
-    if (endPreviewUrl) URL.revokeObjectURL(endPreviewUrl);
+    sourceFiles.forEach(({ previewUrl: sourceUrl }) => URL.revokeObjectURL(sourceUrl));
   });
 
   onMount(() => {
-    fileManager.loadDefault("/img/elephant_ugly.svg", "elephant_ugly.svg")
-      .then((file) => fileManager.setSourceFile("start", file))
-      .catch((error) => (status = `${error.message} Select both files manually if needed.`));
-
-    fileManager.loadDefault("/img/flower-mark.svg", "flower-mark.svg")
-      .then((file) => fileManager.setSourceFile("end", file))
-      .catch((error) => (status = `${error.message} Select both files manually if needed.`));
+    Promise.allSettled([
+      fileManager.loadDefault("/img/elephant_ugly.svg", "elephant_ugly.svg"),
+      fileManager.loadDefault("/img/flower-mark.svg", "flower-mark.svg"),
+    ]).then((results) => {
+      const loadedFiles = results.flatMap((result) =>
+        result.status === "fulfilled" ? [result.value] : [],
+      );
+      if (!sourceFiles.length) fileManager.setFiles(loadedFiles);
+      const errors = results
+        .filter((result) => result.status === "rejected")
+        .map((result) => result.reason.message);
+      if (errors.length) {
+        status = `${errors.join(" ")} Select both files manually if needed.`;
+      }
+    });
   });
 
   function invalidateGenerated() {
@@ -62,18 +66,10 @@
 
   const fileManager = createFileManager({
     onFilesChanged: invalidateGenerated,
-    getPreviewUrl: (which) => (which === "start" ? startPreviewUrl : endPreviewUrl),
+    getFiles: () => sourceFiles,
     getEnlargedSource: () => enlargedSource,
     closePreview: closeSourcePreview,
-    setSource: (which, file, previewUrl) => {
-      if (which === "start") {
-        startFile = file;
-        startPreviewUrl = previewUrl;
-      } else {
-        endFile = file;
-        endPreviewUrl = previewUrl;
-      }
-    },
+    updateFiles: (files) => (sourceFiles = files),
   });
 
   async function copyGeneratedSvg() {
@@ -86,8 +82,8 @@
   }
 
   async function getGeneratedSvg() {
-    if (!startFile || !endFile) {
-      throw new Error("Choose both SVG files.");
+    if (sourceFiles.length < 2) {
+      throw new Error("Choose at least two SVG files.");
     }
     if (!Number.isFinite(Number(transitionSeconds)) || Number(transitionSeconds) < 0.1) {
       throw new Error("Transition duration must be at least 0.1 seconds.");
@@ -100,16 +96,18 @@
     }
 
     if (!generatedSvg) {
+      const files = sourceFiles.map(({ file }) => file);
       generatedSvg = await createAnimation(
-        startFile,
-        endFile,
+        files,
         Number(transitionSeconds),
         loopEnabled,
         Number(pitStopSeconds),
         Number(maxSegmentLength),
         fileManager,
       );
-      generatedName = `${startFile.name.replace(/\.svg$/i, "")}-to-${endFile.name.replace(/\.svg$/i, "")}.svg`;
+      const firstName = files[0].name.replace(/\.svg$/i, "");
+      const lastName = files.at(-1).name.replace(/\.svg$/i, "");
+      generatedName = `${firstName}-to-${lastName}.svg`;
     }
     return generatedSvg;
   }
@@ -124,7 +122,7 @@
       const url = URL.createObjectURL(blob);
       const previousUrl = previewUrl;
       previewUrl = url;
-      previewName = `${startFile.name} to ${endFile.name}`;
+      previewName = sourceFiles.map(({ file }) => file.name).join(" to ");
       previewSizeKb = (blob.size / 1024).toFixed(1);
       if (previousUrl) URL.revokeObjectURL(previousUrl);
     } catch (error) {
@@ -156,7 +154,7 @@
 
 <svelte:head>
   <title>SVG transition generator</title>
-  <meta name="description" content="Create an animated transition between two SVG images." />
+  <meta name="description" content="Create an animated transition sequence from multiple SVG images." />
 </svelte:head>
 
 <main>
@@ -165,11 +163,10 @@
   <div class="workspace">
     <div class="settings-column">
       <UploadCard
-        {startFile}
-        {endFile}
-        {startPreviewUrl}
-        {endPreviewUrl}
-        onFileSelect={fileManager.selectFile}
+        files={sourceFiles}
+        onAddFiles={fileManager.selectFiles}
+        onRemoveFile={fileManager.removeFile}
+        onMoveFile={fileManager.moveFile}
         onPreviewSource={openSourcePreview}
       />
       <SettingsCard

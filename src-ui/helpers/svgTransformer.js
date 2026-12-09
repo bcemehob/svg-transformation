@@ -279,7 +279,7 @@ function roundPathCoordinates(path) {
   return svgpath(path).rel().round(1).toString();
 }
 
-export async function createAnimation(start, end, seconds, loop, pitStop, maxSegmentLength, fileManager) {
+async function createPairAnimation(start, end, seconds, loop, pitStop, maxSegmentLength, fileManager, prefix) {
   const [startSvg, endSvg] = await Promise.all([
     fileManager.readSvg(start),
     fileManager.readSvg(end),
@@ -411,7 +411,7 @@ export async function createAnimation(start, end, seconds, loop, pitStop, maxSeg
     const cycleDuration = seconds * 2 + pitStop * 2;
     const sourceOverlay = output.createElementNS(SVG_NS, "g");
     sourceOverlay.setAttribute("opacity", "1");
-    sourceOverlay.append(output.importNode(cloneForExactOverlay(startSvg, "source"), true));
+    sourceOverlay.append(output.importNode(cloneForExactOverlay(startSvg, `${prefix}-source`), true));
     const sourceVisibility = output.createElementNS(SVG_NS, "animate");
     sourceVisibility.setAttribute("attributeName", "opacity");
     sourceVisibility.setAttribute("values", "0;1;1");
@@ -429,7 +429,7 @@ export async function createAnimation(start, end, seconds, loop, pitStop, maxSeg
 
     const targetOverlay = output.createElementNS(SVG_NS, "g");
     targetOverlay.setAttribute("opacity", "0");
-    targetOverlay.append(output.importNode(cloneForExactOverlay(endSvg, "target"), true));
+    targetOverlay.append(output.importNode(cloneForExactOverlay(endSvg, `${prefix}-target`), true));
     const targetVisibility = output.createElementNS(SVG_NS, "animate");
     targetVisibility.setAttribute("attributeName", "opacity");
     targetVisibility.setAttribute("values", "0;1;0;0");
@@ -448,7 +448,7 @@ export async function createAnimation(start, end, seconds, loop, pitStop, maxSeg
     if (pitStop > 0) {
       const sourceOverlay = output.createElementNS(SVG_NS, "g");
       sourceOverlay.setAttribute("opacity", "1");
-      sourceOverlay.append(output.importNode(cloneForExactOverlay(startSvg, "source"), true));
+      sourceOverlay.append(output.importNode(cloneForExactOverlay(startSvg, `${prefix}-source`), true));
       const hideSource = output.createElementNS(SVG_NS, "set");
       hideSource.setAttribute("attributeName", "opacity");
       hideSource.setAttribute("to", "0");
@@ -460,7 +460,7 @@ export async function createAnimation(start, end, seconds, loop, pitStop, maxSeg
 
     const targetOverlay = output.createElementNS(SVG_NS, "g");
     targetOverlay.setAttribute("opacity", "0");
-    targetOverlay.append(output.importNode(cloneForExactOverlay(endSvg, "target"), true));
+    targetOverlay.append(output.importNode(cloneForExactOverlay(endSvg, `${prefix}-target`), true));
     const showTarget = output.createElementNS(SVG_NS, "set");
     showTarget.setAttribute("attributeName", "opacity");
     showTarget.setAttribute("to", "1");
@@ -468,6 +468,178 @@ export async function createAnimation(start, end, seconds, loop, pitStop, maxSeg
     showTarget.setAttribute("fill", "freeze");
     targetOverlay.append(showTarget);
     root.append(targetOverlay);
+  }
+
+  return new XMLSerializer().serializeToString(output);
+}
+
+export async function createAnimation(files, seconds, loop, pitStop, maxSegmentLength, fileManager) {
+  if (files.length < 2) {
+    throw new Error("Choose at least two SVG files.");
+  }
+
+  const pairCount = loop ? files.length : files.length - 1;
+  const segmentDuration = pitStop + seconds + 0.001;
+  const totalDuration = pairCount * segmentDuration;
+  const output = document.implementation.createDocument(SVG_NS, "svg");
+  const root = output.documentElement;
+  root.setAttribute("width", "1024");
+  root.setAttribute("height", "1024");
+  root.setAttribute("viewBox", "0 0 1024 1024");
+  root.setAttribute("role", "img");
+  root.setAttribute(
+    "aria-label",
+    `SVG transition sequence: ${files.map((file) => file.name).join(" to ")}`,
+  );
+
+  for (let index = 0; index < pairCount; index += 1) {
+    const start = files[index];
+    const end = files[(index + 1) % files.length];
+    const pairSvg = await createPairAnimation(
+      start,
+      end,
+      seconds,
+      false,
+      pitStop,
+      maxSegmentLength,
+      fileManager,
+      `transition-${index}`,
+    );
+    const pairDocument = new DOMParser().parseFromString(pairSvg, "image/svg+xml");
+    const pairRoot = pairDocument.documentElement;
+    const group = output.createElementNS(SVG_NS, "g");
+    const offset = index * segmentDuration;
+    const morphStart = offset + pitStop;
+    const morphEnd = morphStart + seconds;
+    const segmentEnd = offset + segmentDuration;
+    group.setAttribute("opacity", "0");
+
+    for (const child of pairRoot.children) {
+      group.append(output.importNode(child, true));
+    }
+
+    for (const animation of group.querySelectorAll("animate, set")) {
+      if (animation.closest("svg")) continue;
+      const attributeName = animation.getAttribute("attributeName");
+      const target = animation.parentElement;
+      if (animation.localName === "animate") {
+        const from = target.getAttribute(attributeName) ?? animation.getAttribute("from");
+        const to = animation.getAttribute("to");
+        if (attributeName === "d" && animation.hasAttribute("values")) {
+          const frameValues = animation.getAttribute("values").split(";");
+          const frameTimes = animation.getAttribute("keyTimes").split(";").map(Number);
+          const exactTarget = [...target.children].find((child) =>
+            child.localName === "set" && child.getAttribute("attributeName") === "d",
+          )?.getAttribute("to") ?? frameValues.at(-1);
+          const values = [from];
+          const keyTimes = [0];
+          if (morphStart > 0) {
+            values.push(from);
+            keyTimes.push(morphStart / totalDuration);
+          }
+          for (let frameIndex = 1; frameIndex < frameValues.length; frameIndex += 1) {
+            values.push(frameValues[frameIndex]);
+            keyTimes.push((morphStart + frameTimes[frameIndex] * seconds) / totalDuration);
+          }
+          values.push(exactTarget);
+          keyTimes.push(segmentEnd / totalDuration);
+          if (segmentEnd < totalDuration) {
+            values.push(exactTarget);
+            keyTimes.push(1);
+          }
+          animation.setAttribute("values", values.join(";"));
+          animation.setAttribute("keyTimes", keyTimes.map(formatKeyTime).join(";"));
+          animation.removeAttribute("from");
+          animation.removeAttribute("to");
+          animation.setAttribute("calcMode", "linear");
+        } else if (from !== null && to !== null) {
+          const values = [from];
+          const keyTimes = [0];
+          if (morphStart > 0) {
+            values.push(from);
+            keyTimes.push(morphStart / totalDuration);
+          }
+          values.push(to);
+          keyTimes.push(morphEnd / totalDuration);
+          if (morphEnd < totalDuration) {
+            values.push(to);
+            keyTimes.push(1);
+          }
+          animation.setAttribute("values", values.join(";"));
+          animation.setAttribute("keyTimes", keyTimes.map(formatKeyTime).join(";"));
+          animation.removeAttribute("from");
+          animation.removeAttribute("to");
+        }
+        animation.setAttribute("begin", "0s");
+        animation.setAttribute("dur", `${totalDuration}s`);
+        animation.setAttribute("fill", "freeze");
+        if (loop) animation.setAttribute("repeatCount", "indefinite");
+      } else if (attributeName === "d") {
+        animation.remove();
+      } else if (attributeName && animation.hasAttribute("to")) {
+        const from = target.getAttribute(attributeName) ?? "";
+        const to = animation.getAttribute("to");
+        const eventTime = offset + Number.parseFloat(animation.getAttribute("begin"));
+        const values = [from, to];
+        const keyTimes = [0, eventTime / totalDuration];
+        if (eventTime < totalDuration) {
+          values.push(to);
+          keyTimes.push(1);
+        }
+        const replacement = output.createElementNS(SVG_NS, "animate");
+        replacement.setAttribute("attributeName", attributeName);
+        replacement.setAttribute("values", values.join(";"));
+        replacement.setAttribute("keyTimes", keyTimes.map(formatKeyTime).join(";"));
+        replacement.setAttribute("calcMode", "discrete");
+        replacement.setAttribute("begin", "0s");
+        replacement.setAttribute("dur", `${totalDuration}s`);
+        replacement.setAttribute("fill", "freeze");
+        if (loop) replacement.setAttribute("repeatCount", "indefinite");
+        animation.replaceWith(replacement);
+      }
+    }
+
+    if (loop) {
+      const visibility = output.createElementNS(SVG_NS, "animate");
+      visibility.setAttribute("attributeName", "opacity");
+      visibility.setAttribute("dur", `${totalDuration}s`);
+      visibility.setAttribute("repeatCount", "indefinite");
+      visibility.setAttribute("calcMode", "discrete");
+      visibility.setAttribute("fill", "freeze");
+      if (index === 0) {
+        visibility.setAttribute("values", "1;0;1");
+        visibility.setAttribute(
+          "keyTimes",
+          `0;${formatKeyTime(segmentEnd / totalDuration)};1`,
+        );
+      } else {
+        const keyTimes = segmentEnd === totalDuration
+          ? `0;${formatKeyTime(offset / totalDuration)};1`
+          : `0;${formatKeyTime(offset / totalDuration)};${formatKeyTime(segmentEnd / totalDuration)};1`;
+        const values = segmentEnd === totalDuration ? "0;1;0" : "0;1;0;0";
+        visibility.setAttribute("values", values);
+        visibility.setAttribute("keyTimes", keyTimes);
+      }
+      group.append(visibility);
+    } else {
+      const show = output.createElementNS(SVG_NS, "set");
+      show.setAttribute("attributeName", "opacity");
+      show.setAttribute("to", "1");
+      show.setAttribute("begin", `${offset}s`);
+      show.setAttribute("fill", "freeze");
+      group.append(show);
+
+      if (index < pairCount - 1) {
+        const hide = output.createElementNS(SVG_NS, "set");
+        hide.setAttribute("attributeName", "opacity");
+        hide.setAttribute("to", "0");
+        hide.setAttribute("begin", `${segmentEnd}s`);
+        hide.setAttribute("fill", "freeze");
+        group.append(hide);
+      }
+    }
+
+    root.append(group);
   }
 
   return new XMLSerializer().serializeToString(output);

@@ -1,9 +1,9 @@
 export function createFileManager({
   onFilesChanged,
-  getPreviewUrl,
+  getFiles,
   getEnlargedSource,
   closePreview,
-  setSource,
+  updateFiles,
 }) {
   async function loadDefault(path, name) {
     const response = await fetch(path);
@@ -14,17 +14,44 @@ export function createFileManager({
     return new File([await response.text()], name, { type: "image/svg+xml" });
   }
 
-  function selectFile(which, event) {
-    setSourceFile(which, event.currentTarget.files?.[0] ?? null);
+  function setFiles(files) {
+    const previousFiles = getFiles();
+    const enlargedSource = getEnlargedSource();
+    if (previousFiles.some(({ previewUrl }) => previewUrl === enlargedSource?.src)) {
+      closePreview();
+    }
+    previousFiles.forEach(({ previewUrl }) => URL.revokeObjectURL(previewUrl));
+    updateFiles(files.map((file) => ({ file, previewUrl: URL.createObjectURL(file) })));
+    onFilesChanged();
   }
 
-  function setSourceFile(which, file) {
-    onFilesChanged();
-    const previousUrl = getPreviewUrl(which);
-    if (getEnlargedSource()?.src === previousUrl) closePreview();
-    if (previousUrl) URL.revokeObjectURL(previousUrl);
+  function selectFiles(event) {
+    const selectedFiles = [...(event.currentTarget.files ?? [])];
+    event.currentTarget.value = "";
+    if (selectedFiles.length) {
+      setFiles([...getFiles().map(({ file }) => file), ...selectedFiles]);
+    }
+  }
 
-    setSource(which, file, file ? URL.createObjectURL(file) : "");
+  function removeFile(index) {
+    const files = getFiles();
+    const removed = files[index];
+    if (!removed) return;
+
+    if (getEnlargedSource()?.src === removed.previewUrl) closePreview();
+    URL.revokeObjectURL(removed.previewUrl);
+    updateFiles(files.filter((_, fileIndex) => fileIndex !== index));
+    onFilesChanged();
+  }
+
+  function moveFile(index, direction) {
+    const files = [...getFiles()];
+    const destination = index + direction;
+    if (destination < 0 || destination >= files.length) return;
+
+    [files[index], files[destination]] = [files[destination], files[index]];
+    updateFiles(files);
+    onFilesChanged();
   }
 
   async function readSvg(file) {
@@ -38,5 +65,5 @@ export function createFileManager({
     return svg;
   }
 
-  return { loadDefault, selectFile, setSourceFile, readSvg };
+  return { loadDefault, setFiles, selectFiles, removeFile, moveFile, readSvg };
 }
