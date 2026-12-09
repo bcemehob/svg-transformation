@@ -2,6 +2,10 @@
   import { onDestroy, onMount } from "svelte";
   import { fromCircle, interpolate, toCircle } from "flubber";
   import svgpath from "svgpath";
+  import ActionsCard from "./components/ActionsCard.svelte";
+  import PreviewCard from "./components/PreviewCard.svelte";
+  import SettingsCard from "./components/SettingsCard.svelte";
+  import UploadCard from "./components/UploadCard.svelte";
 
   const SVG_NS = "http://www.w3.org/2000/svg";
   const FRAME_COUNT = 7;
@@ -33,7 +37,6 @@
   let startPreviewUrl = $state("");
   let endPreviewUrl = $state("");
   let enlargedSource = $state(null);
-  let sourceDialog;
   let generatedSvg = $state("");
   let generatedName = "";
 
@@ -65,10 +68,6 @@
   function selectFile(which, event) {
     const file = event.currentTarget.files?.[0] ?? null;
     setSourceFile(which, file);
-  }
-
-  function formatFileSize(bytes) {
-    return `${(bytes / 1024).toFixed(1)} KB`;
   }
 
   function setSourceFile(which, file) {
@@ -103,7 +102,6 @@
   }
 
   function closeSourcePreview() {
-    if (sourceDialog?.open) sourceDialog.close();
     enlargedSource = null;
   }
 
@@ -660,139 +658,39 @@
 
   <div class="workspace">
     <div class="settings-column">
-      <h2 class="column-heading">Settings</h2>
-      <form onsubmit={previewTransition}>
-        <div class="source-row">
-          <div class="source-control">
-            <label for="start-image">Start image</label>
-            <input id="start-image" type="file" accept=".svg,image/svg+xml" onchange={(event) => selectFile("start", event)} />
-            <small>{startFile ? `${startFile.name} · ${formatFileSize(startFile.size)}` : "Loading default image…"}</small>
-          </div>
-          {#if startPreviewUrl}
-            <button
-              class="source-preview-button"
-              type="button"
-              aria-label={`Show larger preview of ${startFile.name}`}
-              onclick={() => openSourcePreview(startPreviewUrl, startFile.name)}
-            >
-              <img src={startPreviewUrl} alt="" />
-            </button>
-          {/if}
-        </div>
-
-        <div class="source-row">
-          <div class="source-control">
-            <label for="end-image">End image</label>
-            <input id="end-image" type="file" accept=".svg,image/svg+xml" onchange={(event) => selectFile("end", event)} />
-            <small>{endFile ? `${endFile.name} · ${formatFileSize(endFile.size)}` : "Loading default image…"}</small>
-          </div>
-          {#if endPreviewUrl}
-            <button
-              class="source-preview-button"
-              type="button"
-              aria-label={`Show larger preview of ${endFile.name}`}
-              onclick={() => openSourcePreview(endPreviewUrl, endFile.name)}
-            >
-              <img src={endPreviewUrl} alt="" />
-            </button>
-          {/if}
-        </div>
-
-        <label class="loop-option">
-          <input type="checkbox" bind:checked={loopEnabled} onchange={invalidateGenerated} />
-          Loop forward and back
-        </label>
-
-        <label class="duration-option">
-          One-way duration (seconds)
-          <input
-            type="number"
-            min="0.1"
-            step="any"
-            bind:value={transitionSeconds}
-            onchange={invalidateGenerated}
-          />
-          <small>Each direction takes this long; looping doubles the full cycle.</small>
-        </label>
-
-        <label class="duration-option">
-          Pit-stop duration (seconds)
-          <input
-            type="number"
-            min="0"
-            step="any"
-            bind:value={pitStopSeconds}
-            onchange={invalidateGenerated}
-          />
-          <small>Pause before the first morph and at both ends when looping.</small>
-        </label>
-
-        <label class="duration-option">
-          Max segment length (SVG units)
-          <input
-            type="number"
-            min="0.1"
-            step="any"
-            bind:value={maxSegmentLength}
-            onchange={invalidateGenerated}
-          />
-          <small>Lower gives smoother detail and larger files; higher reduces detail and size.</small>
-        </label>
-
-        <div class="actions">
-          <button type="submit" disabled={generating}>Preview</button>
-          <button type="button" disabled={generating} onclick={downloadTransition}>Download</button>
-        </div>
-      </form>
+      <UploadCard
+        {startFile}
+        {endFile}
+        {startPreviewUrl}
+        {endPreviewUrl}
+        onFileSelect={selectFile}
+        onPreviewSource={openSourcePreview}
+      />
+      <SettingsCard
+        bind:loopEnabled
+        bind:transitionSeconds
+        bind:pitStopSeconds
+        bind:maxSegmentLength
+        onChange={invalidateGenerated}
+      />
+      <ActionsCard
+        {generating}
+        {status}
+        onPreview={previewTransition}
+        onDownload={downloadTransition}
+      />
     </div>
-
-    <div class="result-column">
-      <section class="preview" aria-labelledby="preview-heading">
-        <div class="preview-header">
-          <h2 class="column-heading" id="preview-heading">
-            {previewUrl ? `Preview (${previewSizeKb} KB)` : "Preview"}
-          </h2>
-          {#if previewUrl}
-            <button
-              class="copy-svg-button"
-              type="button"
-              aria-label="Copy SVG source to clipboard"
-              title="Copy SVG source to clipboard"
-              onclick={copyGeneratedSvg}
-            >
-              &#10697;
-            </button>
-          {/if}
-        </div>
-        {#if copyStatus}
-          <p class="copy-status" role="status" aria-live="polite">{copyStatus}</p>
-        {/if}
-        {#if previewUrl}
-          <button
-            class="result-preview-button"
-            type="button"
-            aria-label={`Show larger preview of ${previewName}`}
-            onclick={() => openSourcePreview(previewUrl, previewName)}
-          >
-            <img src={previewUrl} alt={`Animation: ${previewName}`} />
-          </button>
-        {/if}
-      </section>
-      {#if status}
-        <p class="status" role="status" aria-live="polite">{status}</p>
-      {/if}
-    </div>
+    <PreviewCard
+      {previewUrl}
+      {previewName}
+      {previewSizeKb}
+      {copyStatus}
+      {enlargedSource}
+      onCopy={copyGeneratedSvg}
+      onOpenPreview={openSourcePreview}
+      onClosePreview={closeSourcePreview}
+    />
   </div>
-
-  <dialog bind:this={sourceDialog} class="source-dialog" onclose={() => (enlargedSource = null)}>
-    {#if enlargedSource}
-      <div class="dialog-header">
-        <h2>{enlargedSource.name}</h2>
-        <button type="button" onclick={closeSourcePreview}>Close</button>
-      </div>
-      <img src={enlargedSource.src} alt={`Large preview of ${enlargedSource.name}`} />
-    {/if}
-  </dialog>
 </main>
 
 <style>
@@ -813,8 +711,8 @@
     margin-bottom: 8px;
   }
 
-  p,
-  small {
+  :global(p),
+  :global(small) {
     color: #625e59;
   }
 
@@ -826,100 +724,17 @@
     align-items: start;
   }
 
-  .column-heading {
-    margin: 0 0 20px;
-  }
-
-  form {
+  .settings-column {
     display: grid;
     gap: 20px;
-    margin: 0;
-    padding: 24px;
-    background: white;
-    border: 1px solid #dedbd6;
-    border-radius: 12px;
   }
 
-  .actions {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-
-  .source-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 96px;
-    gap: 12px;
-    align-items: center;
-  }
-
-  .source-control {
-    display: grid;
-    min-width: 0;
-    gap: 8px;
-  }
-
-  .source-control label {
-    font-weight: 600;
-  }
-
-  .source-control input {
-    width: 100%;
-    min-width: 0;
-  }
-
-  .loop-option {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-weight: 600;
-  }
-
-  .loop-option input {
-    margin: 0;
-  }
-
-  .duration-option {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 120px;
-    align-items: center;
-    gap: 8px 12px;
-    font-weight: 600;
-  }
-
-  .duration-option input {
-    width: 120px;
-  }
-
-  .duration-option small {
-    grid-column: 1 / -1;
-    font-weight: 400;
-  }
-
-  .source-preview-button {
-    width: 96px;
-    height: 96px;
-    padding: 0;
-    overflow: hidden;
-    border: 1px solid #dedbd6;
-    border-radius: 6px;
-    background: white;
-    cursor: zoom-in;
-  }
-
-  .source-preview-button img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-  }
-
-  input,
-  button {
+  :global(input),
+  :global(button) {
     font: inherit;
   }
 
-  button {
+  :global(button) {
     justify-self: start;
     padding: 10px 16px;
     border: 0;
@@ -929,101 +744,9 @@
     cursor: pointer;
   }
 
-  button:disabled {
+  :global(button:disabled) {
     cursor: wait;
     opacity: 0.6;
-  }
-
-  .status {
-    min-height: 1.5em;
-  }
-
-  .preview {
-    margin: 0;
-  }
-
-  .preview-header {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 20px;
-  }
-
-  .preview-header .column-heading {
-    margin: 0;
-  }
-
-  .copy-svg-button {
-    padding: 4px 8px;
-    border-radius: 8px;
-    background: transparent;
-    color: #24211f;
-    font-size: 1.6rem;
-    line-height: 1;
-  }
-
-  .copy-svg-button:hover {
-    background: #e8e6e2;
-  }
-
-  .copy-svg-button:focus-visible {
-    outline: 2px solid #24211f;
-    outline-offset: 2px;
-  }
-
-  .result-preview-button {
-    display: block;
-    width: 100%;
-    padding: 0;
-    overflow: hidden;
-    border: 1px solid #dedbd6;
-    border-radius: 8px;
-    background: white;
-    cursor: zoom-in;
-  }
-
-  .result-preview-button img {
-    display: block;
-    width: 100%;
-    aspect-ratio: 1;
-    object-fit: contain;
-  }
-
-  .source-dialog {
-    width: fit-content;
-    max-width: 90vw;
-    max-height: 90vh;
-    padding: 20px;
-    border: 1px solid #dedbd6;
-    border-radius: 10px;
-  }
-
-  .source-dialog::backdrop {
-    background: rgb(0 0 0 / 65%);
-  }
-
-  .source-dialog > img {
-    display: block;
-    max-width: min(80vw, 760px);
-    max-height: 75vh;
-    object-fit: contain;
-  }
-
-  .dialog-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 20px;
-    margin-bottom: 12px;
-  }
-
-  .copy-status {
-    margin: -12px 0 12px;
-  }
-
-  .dialog-header h2 {
-    margin: 0;
-    overflow-wrap: anywhere;
   }
 
   @media (max-width: 720px) {
