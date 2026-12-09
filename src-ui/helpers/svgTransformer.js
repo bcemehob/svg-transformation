@@ -70,23 +70,24 @@ function getViewportBounds(box, matrix) {
   };
 }
 
-  function createHideSegmentSet(segmentEnd, output) {
-    const element = output.createElementNS(SVG_NS, "set");
-    element.setAttribute("attributeName", "opacity");
-    element.setAttribute("to", "0");
-    element.setAttribute("begin", `${segmentEnd}s`);
-    element.setAttribute("fill", "freeze");
-    return element;
-  }
+function createRootElement(output, start, end) {
+  const root = output.documentElement
+  root.setAttribute("width", "1024")
+  root.setAttribute("height", "1024")
+  root.setAttribute("viewBox", "0 0 1024 1024")
+  root.setAttribute("role", "img")
+  root.setAttribute("aria-label", `${start.name} transitions to ${end.name}`)
+  return root
+}
 
-  function createShowSegmentSet(offset, output) {
-    const element = output.createElementNS(SVG_NS, "set");
-    element.setAttribute("attributeName", "opacity");
-    element.setAttribute("to", "1");
-    element.setAttribute("begin", `${offset}s`);
-    element.setAttribute("fill", "freeze");
-    return element;
-  }
+function createSegmentSet(begin, output, endOpacity = "1") {
+  const element = output.createElementNS(SVG_NS, "set");
+  element.setAttribute("attributeName", "opacity");
+  element.setAttribute("to", endOpacity);
+  element.setAttribute("begin", `${begin}s`);
+  element.setAttribute("fill", "freeze");
+  return element;
+}
 
 
 function extractShapes(svg) {
@@ -162,6 +163,19 @@ function extractShapes(svg) {
   return { shapes, background };
 }
 
+function sanitizeAndRewriteElementAttributes(element, ids) {
+  for (const attribute of [...element.attributes]) {
+    if (/^on/i.test(attribute.name) || /javascript:/i.test(attribute.value)) {
+      element.removeAttribute(attribute.name);
+      continue;
+    }
+    const value = attribute.value
+      .replace(/url\(\s*["']?#([^)'" )]+)["']?\s*\)/g, (match, id) => `url(#${ids.get(id) ?? id})`)
+      .replace(/^#(.+)$/, (match, id) => `#${ids.get(id) ?? id}`);
+    element.setAttribute(attribute.name, value);
+  }
+}
+
 function cloneForExactOverlay(svg, prefix) {
   const clone = svg.cloneNode(true);
   const sourceWidth = Number.parseFloat(clone.getAttribute("width")) || 1024;
@@ -179,16 +193,7 @@ function cloneForExactOverlay(svg, prefix) {
   }
 
   for (const element of elements) {
-    for (const attribute of [...element.attributes]) {
-      if (/^on/i.test(attribute.name) || /javascript:/i.test(attribute.value)) {
-        element.removeAttribute(attribute.name);
-        continue;
-      }
-      const value = attribute.value
-        .replace(/url\(\s*["']?#([^)'" )]+)["']?\s*\)/g, (match, id) => `url(#${ids.get(id) ?? id})`)
-        .replace(/^#(.+)$/, (match, id) => `#${ids.get(id) ?? id}`);
-      element.setAttribute(attribute.name, value);
-    }
+    sanitizeAndRewriteElementAttributes(element, ids);
     if (element.localName === "style") {
       element.textContent = element.textContent.replace(/#([\w.-]+)/g, (match, id) =>
         ids.has(id) ? `#${ids.get(id)}` : match,
@@ -307,12 +312,7 @@ async function createPairAnimation(start, end, seconds, loop, pitStop, maxSegmen
   const to = extractShapes(endSvg);
   const morphOptions = { maxSegmentLength };
   const output = document.implementation.createDocument(SVG_NS, "svg");
-  const root = output.documentElement;
-  root.setAttribute("width", "1024");
-  root.setAttribute("height", "1024");
-  root.setAttribute("viewBox", "0 0 1024 1024");
-  root.setAttribute("role", "img");
-  root.setAttribute("aria-label", `${start.name} transitions to ${end.name}`);
+  const root = createRootElement(output, start, end);
 
   const fromBackground = from.background ?? "none";
   const toBackground = to.background ?? "none";
@@ -468,14 +468,14 @@ async function createPairAnimation(start, end, seconds, loop, pitStop, maxSegmen
       const sourceOverlay = output.createElementNS(SVG_NS, "g");
       sourceOverlay.setAttribute("opacity", "1");
       sourceOverlay.append(output.importNode(cloneForExactOverlay(startSvg, `${prefix}-source`), true));
-      sourceOverlay.append(createHideSegmentSet(pitStop, output));
+      sourceOverlay.append(createSegmentSet(pitStop, output, "0"));
       root.append(sourceOverlay);
     }
 
     const targetOverlay = output.createElementNS(SVG_NS, "g");
     targetOverlay.setAttribute("opacity", "0");
     targetOverlay.append(output.importNode(cloneForExactOverlay(endSvg, `${prefix}-target`), true));
-    const showTarget = createShowSegmentSet(pitStop + seconds + 0.001, output);
+    const showTarget = createSegmentSet(pitStop + seconds + 0.001, output);
     targetOverlay.append(showTarget);
     root.append(targetOverlay);
   }
@@ -554,9 +554,9 @@ export async function createAnimation(files, seconds, loop, pitStop, maxSegmentL
     if (loop) {
       group.append(createLoopSegmentVisibilityAnimation(segmentEnd, offset, totalDuration, index));
     } else {
-      group.append(createShowSegmentSet(offset, output));
+      group.append(createSegmentSet(offset, output));
       if (index < pairCount - 1) {
-        group.append(createHideSegmentSet(segmentEnd, output));
+        group.append(createSegmentSet(segmentEnd, output, "0"));
       }
     }
 
