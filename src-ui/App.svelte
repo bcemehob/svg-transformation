@@ -654,7 +654,6 @@
 
 <main>
   <h1>SVG transition generator</h1>
-  <p>Choose two SVGs to morph their shapes into one another and download a standalone animated SVG.</p>
 
   <div class="workspace">
     <div class="settings-column">
