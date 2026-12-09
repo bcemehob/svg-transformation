@@ -25,6 +25,7 @@
   let pitStopSeconds = $state(2);
   let maxSegmentLength = $state(15);
   let status = $state("");
+  let copyStatus = $state("");
   let generating = $state(false);
   let previewUrl = $state("");
   let previewName = $state("");
@@ -33,7 +34,7 @@
   let endPreviewUrl = $state("");
   let enlargedSource = $state(null);
   let sourceDialog;
-  let generatedSvg = "";
+  let generatedSvg = $state("");
   let generatedName = "";
 
   onDestroy(() => {
@@ -92,6 +93,7 @@
     previewSizeKb = "";
     generatedSvg = "";
     generatedName = "";
+    copyStatus = "";
     status = "";
   }
 
@@ -103,6 +105,15 @@
   function closeSourcePreview() {
     if (sourceDialog?.open) sourceDialog.close();
     enlargedSource = null;
+  }
+
+  async function copyGeneratedSvg() {
+    try {
+      await navigator.clipboard.writeText(generatedSvg);
+      copyStatus = "";
+    } catch (error) {
+      copyStatus = `Could not copy SVG: ${error.message}`;
+    }
   }
 
   async function readSvg(file) {
@@ -737,11 +748,34 @@
 
     <div class="result-column">
       <section class="preview" aria-labelledby="preview-heading">
-        <h2 class="column-heading" id="preview-heading">
-          {previewUrl ? `Preview (${previewSizeKb} KB)` : "Preview"}
-        </h2>
+        <div class="preview-header">
+          <h2 class="column-heading" id="preview-heading">
+            {previewUrl ? `Preview (${previewSizeKb} KB)` : "Preview"}
+          </h2>
+          {#if previewUrl}
+            <button
+              class="copy-svg-button"
+              type="button"
+              aria-label="Copy SVG source to clipboard"
+              title="Copy SVG source to clipboard"
+              onclick={copyGeneratedSvg}
+            >
+              &#10697;
+            </button>
+          {/if}
+        </div>
+        {#if copyStatus}
+          <p class="copy-status" role="status" aria-live="polite">{copyStatus}</p>
+        {/if}
         {#if previewUrl}
-          <img src={previewUrl} alt={`Animation: ${previewName}`} />
+          <button
+            class="result-preview-button"
+            type="button"
+            aria-label={`Show larger preview of ${previewName}`}
+            onclick={() => openSourcePreview(previewUrl, previewName)}
+          >
+            <img src={previewUrl} alt={`Animation: ${previewName}`} />
+          </button>
         {/if}
       </section>
       {#if status}
@@ -908,13 +942,51 @@
     margin: 0;
   }
 
-  .preview img {
+  .preview-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+
+  .preview-header .column-heading {
+    margin: 0;
+  }
+
+  .copy-svg-button {
+    padding: 4px 8px;
+    border-radius: 8px;
+    background: transparent;
+    color: #24211f;
+    font-size: 1.6rem;
+    line-height: 1;
+  }
+
+  .copy-svg-button:hover {
+    background: #e8e6e2;
+  }
+
+  .copy-svg-button:focus-visible {
+    outline: 2px solid #24211f;
+    outline-offset: 2px;
+  }
+
+  .result-preview-button {
     display: block;
     width: 100%;
-    aspect-ratio: 1;
+    padding: 0;
+    overflow: hidden;
     border: 1px solid #dedbd6;
     border-radius: 8px;
     background: white;
+    cursor: zoom-in;
+  }
+
+  .result-preview-button img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1;
+    object-fit: contain;
   }
 
   .source-dialog {
@@ -943,6 +1015,10 @@
     justify-content: space-between;
     gap: 20px;
     margin-bottom: 12px;
+  }
+
+  .copy-status {
+    margin: -12px 0 12px;
   }
 
   .dialog-header h2 {
