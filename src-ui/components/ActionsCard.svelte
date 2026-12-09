@@ -27,10 +27,6 @@
     border-radius: 12px;
   }
 
-  h2 {
-    margin: 0;
-  }
-
   form {
     margin: 0;
   }
