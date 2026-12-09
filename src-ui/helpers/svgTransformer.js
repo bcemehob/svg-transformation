@@ -1,0 +1,475 @@
+import { fromCircle, interpolate, toCircle } from "flubber";
+import svgpath from "svgpath";
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const FRAME_COUNT = 7;
+const STYLE_PROPERTIES = [
+  "fill",
+  "stroke",
+  "stroke-width",
+  "stroke-linecap",
+  "stroke-linejoin",
+  "fill-rule",
+  "stroke-dasharray",
+  "stroke-dashoffset",
+  "fill-opacity",
+  "stroke-opacity",
+];
+
+function getElementPath(element) {
+  if (element.localName === "path") return element.getAttribute("d");
+  if (element.localName === "circle" || element.localName === "ellipse") {
+    const cx = Number(element.getAttribute("cx")) || 0;
+    const cy = Number(element.getAttribute("cy")) || 0;
+    const rx = element.localName === "circle"
+      ? Number(element.getAttribute("r"))
+      : Number(element.getAttribute("rx"));
+    const ry = element.localName === "circle"
+      ? rx
+      : Number(element.getAttribute("ry"));
+    if (!rx || !ry) return "";
+    return `M ${cx - rx} ${cy} A ${rx} ${ry} 0 1 0 ${cx + rx} ${cy} A ${rx} ${ry} 0 1 0 ${cx - rx} ${cy} Z`;
+  }
+  if (element.localName === "rect") {
+    const x = Number(element.getAttribute("x")) || 0;
+    const y = Number(element.getAttribute("y")) || 0;
+    const width = Number(element.getAttribute("width")) || 0;
+    const height = Number(element.getAttribute("height")) || 0;
+    if (!width || !height) return "";
+    const rx = Math.min(Number(element.getAttribute("rx")) || 0, width / 2);
+    const ry = Math.min(Number(element.getAttribute("ry")) || rx, height / 2);
+    if (!rx || !ry) return `M ${x} ${y} H ${x + width} V ${y + height} H ${x} Z`;
+    return `M ${x + rx} ${y} H ${x + width - rx} A ${rx} ${ry} 0 0 1 ${x + width} ${y + ry} V ${y + height - ry} A ${rx} ${ry} 0 0 1 ${x + width - rx} ${y + height} H ${x + rx} A ${rx} ${ry} 0 0 1 ${x} ${y + height - ry} V ${y + ry} A ${rx} ${ry} 0 0 1 ${x + rx} ${y} Z`;
+  }
+  if (element.localName === "line") {
+    return `M ${element.getAttribute("x1") || 0} ${element.getAttribute("y1") || 0} L ${element.getAttribute("x2") || 0} ${element.getAttribute("y2") || 0}`;
+  }
+  if (element.localName === "polyline" || element.localName === "polygon") {
+    const points = (element.getAttribute("points")?.match(/[-+]?(?:\d*\.?\d+)(?:e[-+]?\d+)?/gi) ?? [])
+      .map(Number);
+    if (points.length < 4 || points.length % 2 !== 0) return "";
+    const path = points.reduce((result, value, index) =>
+      result + `${index % 2 === 0 ? (index === 0 ? "M " : " L ") : " "}${value}`, "");
+    return element.localName === "polygon" ? `${path} Z` : path;
+  }
+  return "";
+}
+
+function getViewportBounds(box, matrix) {
+  const corners = [
+    new DOMPoint(box.x, box.y),
+    new DOMPoint(box.x + box.width, box.y),
+    new DOMPoint(box.x, box.y + box.height),
+    new DOMPoint(box.x + box.width, box.y + box.height),
+  ].map((point) => point.matrixTransform(matrix));
+  return {
+    left: Math.min(...corners.map((point) => point.x)),
+    top: Math.min(...corners.map((point) => point.y)),
+    right: Math.max(...corners.map((point) => point.x)),
+    bottom: Math.max(...corners.map((point) => point.y)),
+  };
+}
+
+function extractShapes(svg) {
+  const clone = svg.cloneNode(true);
+  const sourceWidth = Number.parseFloat(clone.getAttribute("width")) || 1024;
+  const sourceHeight = Number.parseFloat(clone.getAttribute("height")) || 1024;
+  clone.querySelectorAll("script, foreignObject, metadata, namedview").forEach((node) => node.remove());
+  for (const element of clone.querySelectorAll("*")) {
+    for (const attribute of [...element.attributes]) {
+      if (/^on/i.test(attribute.name) || /javascript:/i.test(attribute.value)) {
+        element.removeAttribute(attribute.name);
+      }
+    }
+  }
+
+  if (!clone.hasAttribute("viewBox")) {
+    clone.setAttribute("viewBox", `0 0 ${sourceWidth} ${sourceHeight}`);
+  }
+  clone.setAttribute("x", "0");
+  clone.setAttribute("y", "0");
+  clone.setAttribute("width", "1024");
+  clone.setAttribute("height", "1024");
+  clone.setAttribute("preserveAspectRatio", "xMidYMid meet");
+  clone.setAttribute("aria-hidden", "true");
+  clone.style.cssText = "position:fixed;left:-1100px;top:0;width:1024px;height:1024px;visibility:hidden;display:block";
+  document.body.append(clone);
+
+  let background = null;
+  const shapes = [];
+  for (const element of clone.querySelectorAll("path, rect, circle, ellipse, polygon, polyline, line")) {
+    if (element.closest("defs, clipPath, mask, marker, pattern, symbol")) continue;
+    const d = getElementPath(element);
+    if (!d) continue;
+
+    const box = element.getBBox();
+    const matrix = element.getCTM();
+    if (!matrix) continue;
+    const bounds = getViewportBounds(box, matrix);
+    const computed = getComputedStyle(element);
+    const isBackground = element.localName === "rect"
+      && bounds.left <= 1
+      && bounds.top <= 1
+      && bounds.right >= 1023
+      && bounds.bottom >= 1023;
+
+    if (isBackground) {
+      background ??= computed.fill;
+      continue;
+    }
+
+    const center = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2)
+      .matrixTransform(matrix);
+    const transformedPath = svgpath(d)
+      .matrix([matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f])
+      .abs()
+      .toString();
+    const style = {};
+    for (const property of STYLE_PROPERTIES) {
+      style[property] = computed.getPropertyValue(property);
+    }
+    shapes.push({
+      path: transformedPath,
+      center: [center.x, center.y],
+      fill: computed.fill,
+      style,
+    });
+  }
+
+  clone.remove();
+  if (!shapes.length) {
+    throw new Error("No supported SVG shapes were found.");
+  }
+  return { shapes, background };
+}
+
+function cloneForExactOverlay(svg, prefix) {
+  const clone = svg.cloneNode(true);
+  const sourceWidth = Number.parseFloat(clone.getAttribute("width")) || 1024;
+  const sourceHeight = Number.parseFloat(clone.getAttribute("height")) || 1024;
+  clone.querySelectorAll("script, foreignObject, metadata, namedview").forEach((node) => node.remove());
+
+  const elements = [clone, ...clone.querySelectorAll("*")];
+  const ids = new Map();
+  for (const element of elements) {
+    if (!element.id) continue;
+    const originalId = element.id;
+    const replacement = `${prefix}-${originalId}`;
+    ids.set(originalId, replacement);
+    element.id = replacement;
+  }
+
+  for (const element of elements) {
+    for (const attribute of [...element.attributes]) {
+      if (/^on/i.test(attribute.name) || /javascript:/i.test(attribute.value)) {
+        element.removeAttribute(attribute.name);
+        continue;
+      }
+      const value = attribute.value
+        .replace(/url\(\s*["']?#([^)'" )]+)["']?\s*\)/g, (match, id) => `url(#${ids.get(id) ?? id})`)
+        .replace(/^#(.+)$/, (match, id) => `#${ids.get(id) ?? id}`);
+      element.setAttribute(attribute.name, value);
+    }
+    if (element.localName === "style") {
+      element.textContent = element.textContent.replace(/#([\w.-]+)/g, (match, id) =>
+        ids.has(id) ? `#${ids.get(id)}` : match,
+      );
+    }
+  }
+
+  if (!clone.hasAttribute("viewBox")) {
+    clone.setAttribute("viewBox", `0 0 ${sourceWidth} ${sourceHeight}`);
+  }
+  clone.setAttribute("x", "0");
+  clone.setAttribute("y", "0");
+  clone.setAttribute("width", "1024");
+  clone.setAttribute("height", "1024");
+  clone.setAttribute("preserveAspectRatio", "xMidYMid meet");
+  return clone;
+}
+
+function matchShapes(fromShapes, toShapes) {
+  const pairs = [];
+  const usedFrom = new Set();
+  const usedTo = new Set();
+  const addClosestPairs = (sameFillOnly) => {
+    const candidates = [];
+    fromShapes.forEach((from, fromIndex) => {
+      if (usedFrom.has(fromIndex)) return;
+      toShapes.forEach((to, toIndex) => {
+        if (usedTo.has(toIndex) || (sameFillOnly && from.fill !== to.fill)) return;
+        const dx = from.center[0] - to.center[0];
+        const dy = from.center[1] - to.center[1];
+        candidates.push({ fromIndex, toIndex, distance: dx * dx + dy * dy });
+      });
+    });
+    candidates.sort((a, b) => a.distance - b.distance);
+    for (const candidate of candidates) {
+      if (usedFrom.has(candidate.fromIndex) || usedTo.has(candidate.toIndex)) continue;
+      usedFrom.add(candidate.fromIndex);
+      usedTo.add(candidate.toIndex);
+      pairs.push({
+        from: fromShapes[candidate.fromIndex],
+        to: toShapes[candidate.toIndex],
+      });
+    }
+  };
+
+  addClosestPairs(true);
+  addClosestPairs(false);
+  fromShapes.forEach((shape, index) => {
+    if (!usedFrom.has(index)) pairs.push({ from: shape, to: null });
+  });
+  toShapes.forEach((shape, index) => {
+    if (!usedTo.has(index)) pairs.push({ from: null, to: shape });
+  });
+  return pairs;
+}
+
+function setAnimationTiming(animation, seconds, loop, pitStop) {
+  animation.setAttribute("dur", `${loop ? seconds * 2 + pitStop * 2 : seconds}s`);
+  animation.setAttribute("begin", `${pitStop}s`);
+  animation.setAttribute("fill", "freeze");
+  if (loop) animation.setAttribute("repeatCount", "indefinite");
+}
+
+function formatKeyTime(value) {
+  return Number(value.toFixed(6)).toString();
+}
+
+function getLoopAttributeTimeline(from, to, seconds, pitStop) {
+  if (pitStop === 0) {
+    return { values: [from, to, from], keyTimes: ["0", "0.5", "1"] };
+  }
+
+  const cycleDuration = seconds * 2 + pitStop * 2;
+  return {
+    values: [from, to, to, from, from],
+    keyTimes: [
+      "0",
+      formatKeyTime(seconds / cycleDuration),
+      formatKeyTime((seconds + pitStop) / cycleDuration),
+      formatKeyTime((seconds * 2 + pitStop) / cycleDuration),
+      "1",
+    ],
+  };
+}
+
+function addStyleAnimations(output, path, from, to, seconds, loop, pitStop) {
+  for (const property of STYLE_PROPERTIES) {
+    const fromValue = from?.style[property];
+    const toValue = to?.style[property];
+    if (!fromValue || !toValue || fromValue === toValue) continue;
+    const animation = output.createElementNS(SVG_NS, "animate");
+    animation.setAttribute("attributeName", property);
+    if (loop) {
+      const timeline = getLoopAttributeTimeline(fromValue, toValue, seconds, pitStop);
+      animation.setAttribute("values", timeline.values.join(";"));
+      animation.setAttribute("keyTimes", timeline.keyTimes.join(";"));
+    } else {
+      animation.setAttribute("from", fromValue);
+      animation.setAttribute("to", toValue);
+    }
+    setAnimationTiming(animation, seconds, loop, pitStop);
+    path.append(animation);
+  }
+}
+
+function roundPathCoordinates(path) {
+  return svgpath(path).rel().round(1).toString();
+}
+
+export async function createAnimation(start, end, seconds, loop, pitStop, maxSegmentLength, fileManager) {
+  const [startSvg, endSvg] = await Promise.all([
+    fileManager.readSvg(start),
+    fileManager.readSvg(end),
+  ]);
+  const from = extractShapes(startSvg);
+  const to = extractShapes(endSvg);
+  const morphOptions = { maxSegmentLength };
+  const output = document.implementation.createDocument(SVG_NS, "svg");
+  const root = output.documentElement;
+  root.setAttribute("width", "1024");
+  root.setAttribute("height", "1024");
+  root.setAttribute("viewBox", "0 0 1024 1024");
+  root.setAttribute("role", "img");
+  root.setAttribute("aria-label", `${start.name} transitions to ${end.name}`);
+
+  const fromBackground = from.background ?? "none";
+  const toBackground = to.background ?? "none";
+  const background = output.createElementNS(SVG_NS, "rect");
+  background.setAttribute("width", "1024");
+  background.setAttribute("height", "1024");
+  background.setAttribute("fill", fromBackground);
+  if (fromBackground !== toBackground) {
+    const animation = output.createElementNS(SVG_NS, "animate");
+    animation.setAttribute("attributeName", "fill");
+    if (loop) {
+      const timeline = getLoopAttributeTimeline(fromBackground, toBackground, seconds, pitStop);
+      animation.setAttribute("values", timeline.values.join(";"));
+      animation.setAttribute("keyTimes", timeline.keyTimes.join(";"));
+    } else {
+      animation.setAttribute("from", fromBackground);
+      animation.setAttribute("to", toBackground);
+    }
+    setAnimationTiming(animation, seconds, loop, pitStop);
+    background.append(animation);
+  }
+  root.append(background);
+
+  const pairs = matchShapes(from.shapes, to.shapes);
+  const progresses = Array.from(
+    { length: FRAME_COUNT },
+    (_, index) => 0.001 + (0.998 * index) / (FRAME_COUNT - 1),
+  );
+
+  for (const pair of pairs) {
+    const anchor = pair.from ?? pair.to;
+    const radius = 0.1;
+    const interpolator = pair.from && pair.to
+      ? interpolate(pair.from.path, pair.to.path, morphOptions)
+      : pair.from
+        ? toCircle(pair.from.path, anchor.center[0], anchor.center[1], radius, morphOptions)
+        : fromCircle(anchor.center[0], anchor.center[1], radius, pair.to.path, morphOptions);
+    const forwardValues = progresses.map((progress) => roundPathCoordinates(interpolator(progress)));
+    let values = forwardValues;
+    let keyTimes = values.map((_, index) => (index / (values.length - 1)).toFixed(4));
+    if (loop) {
+      values = [...forwardValues, ...forwardValues.slice(0, -1).reverse()];
+      if (pitStop > 0) {
+        const cycleDuration = seconds * 2 + pitStop * 2;
+        values.splice(FRAME_COUNT, 0, forwardValues[FRAME_COUNT - 1]);
+        values.push(forwardValues[0]);
+        keyTimes = [
+          ...forwardValues.map((_, index) =>
+            formatKeyTime((seconds * index) / ((FRAME_COUNT - 1) * cycleDuration))),
+          formatKeyTime((seconds + pitStop) / cycleDuration),
+          ...Array.from({ length: FRAME_COUNT - 1 }, (_, index) =>
+            formatKeyTime((seconds + pitStop + (seconds * (index + 1)) / (FRAME_COUNT - 1)) / cycleDuration)),
+          "1",
+        ];
+      } else {
+        keyTimes = values.map((_, index) => (index / (values.length - 1)).toFixed(4));
+      }
+    }
+    const path = output.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", pair.from?.path ?? values[0]);
+    if (!pair.from && pair.to) path.setAttribute("opacity", "0");
+    for (const property of STYLE_PROPERTIES) {
+      const sourceStyle = pair.from?.style ?? pair.to.style;
+      if (sourceStyle[property]) path.setAttribute(property, sourceStyle[property]);
+    }
+
+    const animation = output.createElementNS(SVG_NS, "animate");
+    animation.setAttribute("attributeName", "d");
+    animation.setAttribute("values", values.join(";"));
+    animation.setAttribute("keyTimes", keyTimes.join(";"));
+    animation.setAttribute("calcMode", "linear");
+    setAnimationTiming(animation, seconds, loop, pitStop);
+    path.append(animation);
+    addStyleAnimations(output, path, pair.from, pair.to, seconds, loop, pitStop);
+    if (pair.from && !pair.to) {
+      const opacity = output.createElementNS(SVG_NS, "animate");
+      opacity.setAttribute("attributeName", "opacity");
+      if (loop) {
+        const timeline = getLoopAttributeTimeline("1", "0", seconds, pitStop);
+        opacity.setAttribute("values", timeline.values.join(";"));
+        opacity.setAttribute("keyTimes", timeline.keyTimes.join(";"));
+      } else {
+        opacity.setAttribute("from", "1");
+        opacity.setAttribute("to", "0");
+      }
+      setAnimationTiming(opacity, seconds, loop, pitStop);
+      path.append(opacity);
+    } else if (!pair.from && pair.to) {
+      const opacity = output.createElementNS(SVG_NS, "animate");
+      opacity.setAttribute("attributeName", "opacity");
+      if (loop) {
+        const timeline = getLoopAttributeTimeline("0", "1", seconds, pitStop);
+        opacity.setAttribute("values", timeline.values.join(";"));
+        opacity.setAttribute("keyTimes", timeline.keyTimes.join(";"));
+      } else {
+        opacity.setAttribute("from", "0");
+        opacity.setAttribute("to", "1");
+      }
+      setAnimationTiming(opacity, seconds, loop, pitStop);
+      path.append(opacity);
+    }
+
+    if (!loop && pair.to) {
+      const exactTarget = output.createElementNS(SVG_NS, "set");
+      exactTarget.setAttribute("attributeName", "d");
+      exactTarget.setAttribute("to", pair.to.path);
+      exactTarget.setAttribute("begin", `${pitStop + seconds + 0.001}s`);
+      exactTarget.setAttribute("fill", "freeze");
+      path.append(exactTarget);
+    }
+    root.append(path);
+  }
+
+  if (loop && pitStop > 0) {
+    const cycleDuration = seconds * 2 + pitStop * 2;
+    const sourceOverlay = output.createElementNS(SVG_NS, "g");
+    sourceOverlay.setAttribute("opacity", "1");
+    sourceOverlay.append(output.importNode(cloneForExactOverlay(startSvg, "source"), true));
+    const sourceVisibility = output.createElementNS(SVG_NS, "animate");
+    sourceVisibility.setAttribute("attributeName", "opacity");
+    sourceVisibility.setAttribute("values", "0;1;1");
+    sourceVisibility.setAttribute(
+      "keyTimes",
+      `0;${formatKeyTime((seconds * 2 + pitStop) / cycleDuration)};1`,
+    );
+    sourceVisibility.setAttribute("calcMode", "discrete");
+    sourceVisibility.setAttribute("dur", `${cycleDuration}s`);
+    sourceVisibility.setAttribute("begin", `${pitStop}s`);
+    sourceVisibility.setAttribute("repeatCount", "indefinite");
+    sourceVisibility.setAttribute("fill", "freeze");
+    sourceOverlay.append(sourceVisibility);
+    root.append(sourceOverlay);
+
+    const targetOverlay = output.createElementNS(SVG_NS, "g");
+    targetOverlay.setAttribute("opacity", "0");
+    targetOverlay.append(output.importNode(cloneForExactOverlay(endSvg, "target"), true));
+    const targetVisibility = output.createElementNS(SVG_NS, "animate");
+    targetVisibility.setAttribute("attributeName", "opacity");
+    targetVisibility.setAttribute("values", "0;1;0;0");
+    targetVisibility.setAttribute(
+      "keyTimes",
+      `0;${formatKeyTime(seconds / cycleDuration)};${formatKeyTime((seconds + pitStop) / cycleDuration)};1`,
+    );
+    targetVisibility.setAttribute("calcMode", "discrete");
+    targetVisibility.setAttribute("dur", `${cycleDuration}s`);
+    targetVisibility.setAttribute("begin", `${pitStop}s`);
+    targetVisibility.setAttribute("repeatCount", "indefinite");
+    targetVisibility.setAttribute("fill", "freeze");
+    targetOverlay.append(targetVisibility);
+    root.append(targetOverlay);
+  } else if (!loop) {
+    if (pitStop > 0) {
+      const sourceOverlay = output.createElementNS(SVG_NS, "g");
+      sourceOverlay.setAttribute("opacity", "1");
+      sourceOverlay.append(output.importNode(cloneForExactOverlay(startSvg, "source"), true));
+      const hideSource = output.createElementNS(SVG_NS, "set");
+      hideSource.setAttribute("attributeName", "opacity");
+      hideSource.setAttribute("to", "0");
+      hideSource.setAttribute("begin", `${pitStop}s`);
+      hideSource.setAttribute("fill", "freeze");
+      sourceOverlay.append(hideSource);
+      root.append(sourceOverlay);
+    }
+
+    const targetOverlay = output.createElementNS(SVG_NS, "g");
+    targetOverlay.setAttribute("opacity", "0");
+    targetOverlay.append(output.importNode(cloneForExactOverlay(endSvg, "target"), true));
+    const showTarget = output.createElementNS(SVG_NS, "set");
+    showTarget.setAttribute("attributeName", "opacity");
+    showTarget.setAttribute("to", "1");
+    showTarget.setAttribute("begin", `${pitStop + seconds + 0.001}s`);
+    showTarget.setAttribute("fill", "freeze");
+    targetOverlay.append(showTarget);
+    root.append(targetOverlay);
+  }
+
+  return new XMLSerializer().serializeToString(output);
+}
+
