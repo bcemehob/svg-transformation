@@ -4,8 +4,7 @@
   import svgpath from "svgpath";
 
   const SVG_NS = "http://www.w3.org/2000/svg";
-  const FRAME_COUNT = 17;
-  const MORPH_OPTIONS = { maxSegmentLength: 20 };
+  const FRAME_COUNT = 7;
   const STYLE_PROPERTIES = [
     "fill",
     "stroke",
@@ -22,12 +21,14 @@
   let startFile = $state(null);
   let endFile = $state(null);
   let loopEnabled = $state(true);
-  let transitionSeconds = $state(2);
+  let transitionSeconds = $state(1);
   let pitStopSeconds = $state(2);
+  let maxSegmentLength = $state(15);
   let status = $state("");
   let generating = $state(false);
   let previewUrl = $state("");
   let previewName = $state("");
+  let previewSizeKb = $state("");
   let startPreviewUrl = $state("");
   let endPreviewUrl = $state("");
   let enlargedSource = $state(null);
@@ -65,6 +66,10 @@
     setSourceFile(which, file);
   }
 
+  function formatFileSize(bytes) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+
   function setSourceFile(which, file) {
     invalidateGenerated();
     if (which === "start") {
@@ -84,6 +89,7 @@
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = "";
     previewName = "";
+    previewSizeKb = "";
     generatedSvg = "";
     generatedName = "";
     status = "";
@@ -370,16 +376,14 @@
   }
 
   function roundPathCoordinates(path) {
-    return path.replace(/-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi, (value) => {
-      const rounded = Math.round(Number(value) * 10) / 10;
-      return Object.is(rounded, -0) ? "0" : String(rounded);
-    });
+    return svgpath(path).rel().round(1).toString();
   }
 
-  async function createAnimation(start, end, seconds, loop, pitStop) {
+  async function createAnimation(start, end, seconds, loop, pitStop, maxSegmentLength) {
     const [startSvg, endSvg] = await Promise.all([readSvg(start), readSvg(end)]);
     const from = extractShapes(startSvg);
     const to = extractShapes(endSvg);
+    const morphOptions = { maxSegmentLength };
     const output = document.implementation.createDocument(SVG_NS, "svg");
     const root = output.documentElement;
     root.setAttribute("width", "1024");
@@ -420,10 +424,10 @@
       const anchor = pair.from ?? pair.to;
       const radius = 0.1;
       const interpolator = pair.from && pair.to
-        ? interpolate(pair.from.path, pair.to.path, MORPH_OPTIONS)
+        ? interpolate(pair.from.path, pair.to.path, morphOptions)
         : pair.from
-          ? toCircle(pair.from.path, anchor.center[0], anchor.center[1], radius, MORPH_OPTIONS)
-          : fromCircle(anchor.center[0], anchor.center[1], radius, pair.to.path, MORPH_OPTIONS);
+          ? toCircle(pair.from.path, anchor.center[0], anchor.center[1], radius, morphOptions)
+          : fromCircle(anchor.center[0], anchor.center[1], radius, pair.to.path, morphOptions);
       const forwardValues = progresses.map((progress) => roundPathCoordinates(interpolator(progress)));
       let values = forwardValues;
       let keyTimes = values.map((_, index) => (index / (values.length - 1)).toFixed(4));
@@ -576,6 +580,9 @@
     if (!Number.isFinite(Number(pitStopSeconds)) || Number(pitStopSeconds) < 0) {
       throw new Error("Pit-stop duration must be zero or greater.");
     }
+    if (!Number.isFinite(Number(maxSegmentLength)) || Number(maxSegmentLength) <= 0) {
+      throw new Error("Max segment length must be greater than zero.");
+    }
 
     if (!generatedSvg) {
       generatedSvg = await createAnimation(
@@ -584,6 +591,7 @@
         Number(transitionSeconds),
         loopEnabled,
         Number(pitStopSeconds),
+        Number(maxSegmentLength),
       );
       generatedName = `${startFile.name.replace(/\.svg$/i, "")}-to-${endFile.name.replace(/\.svg$/i, "")}.svg`;
     }
@@ -596,12 +604,13 @@
     generating = true;
     try {
       const svg = await getGeneratedSvg();
-      const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+      const blob = new Blob([svg], { type: "image/svg+xml" });
+      const url = URL.createObjectURL(blob);
       const previousUrl = previewUrl;
       previewUrl = url;
       previewName = `${startFile.name} to ${endFile.name}`;
+      previewSizeKb = (blob.size / 1024).toFixed(1);
       if (previousUrl) URL.revokeObjectURL(previousUrl);
-      status = "Animated preview ready.";
     } catch (error) {
       status = error.message;
     } finally {
@@ -639,87 +648,104 @@
   <p>Choose two SVGs to morph their shapes into one another and download a standalone animated SVG.</p>
 
   <div class="workspace">
-    <form onsubmit={previewTransition}>
-      <div class="source-row">
-        <div class="source-control">
-          <label for="start-image">Start image</label>
-          <input id="start-image" type="file" accept=".svg,image/svg+xml" onchange={(event) => selectFile("start", event)} />
-          <small>{startFile?.name ?? "Loading default image…"}</small>
+    <div class="settings-column">
+      <h2 class="column-heading">Settings</h2>
+      <form onsubmit={previewTransition}>
+        <div class="source-row">
+          <div class="source-control">
+            <label for="start-image">Start image</label>
+            <input id="start-image" type="file" accept=".svg,image/svg+xml" onchange={(event) => selectFile("start", event)} />
+            <small>{startFile ? `${startFile.name} · ${formatFileSize(startFile.size)}` : "Loading default image…"}</small>
+          </div>
+          {#if startPreviewUrl}
+            <button
+              class="source-preview-button"
+              type="button"
+              aria-label={`Show larger preview of ${startFile.name}`}
+              onclick={() => openSourcePreview(startPreviewUrl, startFile.name)}
+            >
+              <img src={startPreviewUrl} alt="" />
+            </button>
+          {/if}
         </div>
-        {#if startPreviewUrl}
-          <button
-            class="source-preview-button"
-            type="button"
-            aria-label={`Show larger preview of ${startFile.name}`}
-            onclick={() => openSourcePreview(startPreviewUrl, startFile.name)}
-          >
-            <img src={startPreviewUrl} alt="" />
-          </button>
-        {/if}
-      </div>
 
-      <div class="source-row">
-        <div class="source-control">
-          <label for="end-image">End image</label>
-          <input id="end-image" type="file" accept=".svg,image/svg+xml" onchange={(event) => selectFile("end", event)} />
-          <small>{endFile?.name ?? "Loading default image…"}</small>
+        <div class="source-row">
+          <div class="source-control">
+            <label for="end-image">End image</label>
+            <input id="end-image" type="file" accept=".svg,image/svg+xml" onchange={(event) => selectFile("end", event)} />
+            <small>{endFile ? `${endFile.name} · ${formatFileSize(endFile.size)}` : "Loading default image…"}</small>
+          </div>
+          {#if endPreviewUrl}
+            <button
+              class="source-preview-button"
+              type="button"
+              aria-label={`Show larger preview of ${endFile.name}`}
+              onclick={() => openSourcePreview(endPreviewUrl, endFile.name)}
+            >
+              <img src={endPreviewUrl} alt="" />
+            </button>
+          {/if}
         </div>
-        {#if endPreviewUrl}
-          <button
-            class="source-preview-button"
-            type="button"
-            aria-label={`Show larger preview of ${endFile.name}`}
-            onclick={() => openSourcePreview(endPreviewUrl, endFile.name)}
-          >
-            <img src={endPreviewUrl} alt="" />
-          </button>
-        {/if}
-      </div>
 
-      <label class="loop-option">
-        <input type="checkbox" bind:checked={loopEnabled} onchange={invalidateGenerated} />
-        Loop forward and back
-      </label>
+        <label class="loop-option">
+          <input type="checkbox" bind:checked={loopEnabled} onchange={invalidateGenerated} />
+          Loop forward and back
+        </label>
 
-      <label class="duration-option">
-        One-way duration (seconds)
-        <input
-          type="number"
-          min="0.1"
-          step="any"
-          bind:value={transitionSeconds}
-          onchange={invalidateGenerated}
-        />
-        <small>Each direction takes this long; looping doubles the full cycle.</small>
-      </label>
+        <label class="duration-option">
+          One-way duration (seconds)
+          <input
+            type="number"
+            min="0.1"
+            step="any"
+            bind:value={transitionSeconds}
+            onchange={invalidateGenerated}
+          />
+          <small>Each direction takes this long; looping doubles the full cycle.</small>
+        </label>
 
-      <label class="duration-option">
-        Pit-stop duration (seconds)
-        <input
-          type="number"
-          min="0"
-          step="any"
-          bind:value={pitStopSeconds}
-          onchange={invalidateGenerated}
-        />
-        <small>Pause before the first morph and at both ends when looping.</small>
-      </label>
+        <label class="duration-option">
+          Pit-stop duration (seconds)
+          <input
+            type="number"
+            min="0"
+            step="any"
+            bind:value={pitStopSeconds}
+            onchange={invalidateGenerated}
+          />
+          <small>Pause before the first morph and at both ends when looping.</small>
+        </label>
 
-      <button type="submit" disabled={generating}>
-        Preview transformation
-      </button>
-      <button type="button" disabled={generating} onclick={downloadTransition}>
-        Download animated SVG
-      </button>
-    </form>
+        <label class="duration-option">
+          Max segment length (SVG units)
+          <input
+            type="number"
+            min="0.1"
+            step="any"
+            bind:value={maxSegmentLength}
+            onchange={invalidateGenerated}
+          />
+          <small>Lower gives smoother detail and larger files; higher reduces detail and size.</small>
+        </label>
+
+        <div class="actions">
+          <button type="submit" disabled={generating}>Preview</button>
+          <button type="button" disabled={generating} onclick={downloadTransition}>Download</button>
+        </div>
+      </form>
+    </div>
 
     <div class="result-column">
-      <p class="status" role="status" aria-live="polite">{status}</p>
-      {#if previewUrl}
-        <section class="preview" aria-labelledby="preview-heading">
-          <h2 id="preview-heading">Animated preview</h2>
+      <section class="preview" aria-labelledby="preview-heading">
+        <h2 class="column-heading" id="preview-heading">
+          {previewUrl ? `Preview (${previewSizeKb} KB)` : "Preview"}
+        </h2>
+        {#if previewUrl}
           <img src={previewUrl} alt={`Animation: ${previewName}`} />
-        </section>
+        {/if}
+      </section>
+      {#if status}
+        <p class="status" role="status" aria-live="polite">{status}</p>
       {/if}
     </div>
   </div>
@@ -762,17 +788,28 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 28px;
+    margin-top: 28px;
     align-items: start;
+  }
+
+  .column-heading {
+    margin: 0 0 20px;
   }
 
   form {
     display: grid;
     gap: 20px;
-    margin: 28px 0;
+    margin: 0;
     padding: 24px;
     background: white;
     border: 1px solid #dedbd6;
     border-radius: 12px;
+  }
+
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
   }
 
   .source-row {
@@ -810,12 +847,19 @@
 
   .duration-option {
     display: grid;
-    gap: 8px;
+    grid-template-columns: minmax(0, 1fr) 120px;
+    align-items: center;
+    gap: 8px 12px;
     font-weight: 600;
   }
 
   .duration-option input {
     width: 120px;
+  }
+
+  .duration-option small {
+    grid-column: 1 / -1;
+    font-weight: 400;
   }
 
   .source-preview-button {
@@ -861,7 +905,7 @@
   }
 
   .preview {
-    margin-top: 32px;
+    margin: 0;
   }
 
   .preview img {
@@ -909,11 +953,7 @@
   @media (max-width: 720px) {
     .workspace {
       grid-template-columns: 1fr;
-      gap: 0;
-    }
-
-    .preview {
-      margin-top: 16px;
+      column-gap: 0;
     }
   }
 </style>
