@@ -237,7 +237,7 @@
   }
 
   :global(body) {
-    max-width: 1080px;
+    max-width: 1440px;
     margin: 48px auto;
     padding: 0 20px;
   }
@@ -253,7 +253,7 @@
 
   .workspace {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
     gap: 28px;
     margin-top: 28px;
     align-items: start;
