@@ -2,6 +2,8 @@ import { fromCircle, interpolate, toCircle } from "flubber";
 import svgpath from "svgpath";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+const CANVAS_WIDTH = 1920;
+const CANVAS_HEIGHT = 1080;
 const FRAME_COUNT = 7;
 const STYLE_PROPERTIES = [
   "fill",
@@ -72,9 +74,9 @@ function getViewportBounds(box, matrix) {
 
 function createRootElement(output, start, end) {
   const root = output.documentElement
-  root.setAttribute("width", "1024")
-  root.setAttribute("height", "1024")
-  root.setAttribute("viewBox", "0 0 1024 1024")
+  root.setAttribute("width", String(CANVAS_WIDTH))
+  root.setAttribute("height", String(CANVAS_HEIGHT))
+  root.setAttribute("viewBox", `0 0 ${CANVAS_WIDTH} ${CANVAS_HEIGHT}`)
   root.setAttribute("role", "img")
   root.setAttribute("aria-label", `${start.name} transitions to ${end.name}`)
   return root
@@ -92,8 +94,8 @@ function createSegmentSet(begin, output, endOpacity = "1") {
 
 function extractShapes(svg) {
   const clone = svg.cloneNode(true);
-  const sourceWidth = Number.parseFloat(clone.getAttribute("width")) || 1024;
-  const sourceHeight = Number.parseFloat(clone.getAttribute("height")) || 1024;
+  const sourceWidth = Number.parseFloat(clone.getAttribute("width")) || CANVAS_WIDTH;
+  const sourceHeight = Number.parseFloat(clone.getAttribute("height")) || CANVAS_HEIGHT;
   clone.querySelectorAll("script, foreignObject, metadata, namedview").forEach((node) => node.remove());
   for (const element of clone.querySelectorAll("*")) {
     for (const attribute of [...element.attributes]) {
@@ -108,15 +110,28 @@ function extractShapes(svg) {
   }
   clone.setAttribute("x", "0");
   clone.setAttribute("y", "0");
-  clone.setAttribute("width", "1024");
-  clone.setAttribute("height", "1024");
+  clone.setAttribute("width", String(CANVAS_WIDTH));
+  clone.setAttribute("height", String(CANVAS_HEIGHT));
   clone.setAttribute("preserveAspectRatio", "xMidYMid meet");
   clone.setAttribute("aria-hidden", "true");
-  clone.style.cssText = "position:fixed;left:-1100px;top:0;width:1024px;height:1024px;visibility:hidden;display:block";
+  clone.style.cssText = `position:fixed;left:-2200px;top:0;width:${CANVAS_WIDTH}px;height:${CANVAS_HEIGHT}px;visibility:hidden;display:block`;
   document.body.append(clone);
 
   let background = null;
   const shapes = [];
+  const viewBoxValues = (clone.getAttribute("viewBox") || `0 0 ${sourceWidth} ${sourceHeight}`)
+    .trim()
+    .split(/[\s,]+/)
+    .map(Number);
+  const viewportMatrix = clone.getCTM();
+  const viewportBounds = viewportMatrix
+    ? getViewportBounds({
+        x: viewBoxValues[0] || 0,
+        y: viewBoxValues[1] || 0,
+        width: viewBoxValues[2] || sourceWidth,
+        height: viewBoxValues[3] || sourceHeight,
+      }, viewportMatrix)
+    : null;
   for (const element of clone.querySelectorAll("path, rect, circle, ellipse, polygon, polyline, line")) {
     if (element.closest("defs, clipPath, mask, marker, pattern, symbol")) continue;
     const d = getElementPath(element);
@@ -128,10 +143,11 @@ function extractShapes(svg) {
     const bounds = getViewportBounds(box, matrix);
     const computed = getComputedStyle(element);
     const isBackground = element.localName === "rect"
-      && bounds.left <= 1
-      && bounds.top <= 1
-      && bounds.right >= 1023
-      && bounds.bottom >= 1023;
+      && viewportBounds
+      && bounds.left <= viewportBounds.left + 1
+      && bounds.top <= viewportBounds.top + 1
+      && bounds.right >= viewportBounds.right - 1
+      && bounds.bottom >= viewportBounds.bottom - 1;
 
     if (isBackground) {
       background ??= computed.fill;
@@ -178,8 +194,8 @@ function sanitizeAndRewriteElementAttributes(element, ids) {
 
 function cloneForExactOverlay(svg, prefix) {
   const clone = svg.cloneNode(true);
-  const sourceWidth = Number.parseFloat(clone.getAttribute("width")) || 1024;
-  const sourceHeight = Number.parseFloat(clone.getAttribute("height")) || 1024;
+  const sourceWidth = Number.parseFloat(clone.getAttribute("width")) || CANVAS_WIDTH;
+  const sourceHeight = Number.parseFloat(clone.getAttribute("height")) || CANVAS_HEIGHT;
   clone.querySelectorAll("script, foreignObject, metadata, namedview").forEach((node) => node.remove());
 
   const elements = [clone, ...clone.querySelectorAll("*")];
@@ -206,8 +222,8 @@ function cloneForExactOverlay(svg, prefix) {
   }
   clone.setAttribute("x", "0");
   clone.setAttribute("y", "0");
-  clone.setAttribute("width", "1024");
-  clone.setAttribute("height", "1024");
+  clone.setAttribute("width", String(CANVAS_WIDTH));
+  clone.setAttribute("height", String(CANVAS_HEIGHT));
   clone.setAttribute("preserveAspectRatio", "xMidYMid meet");
   return clone;
 }
@@ -317,8 +333,8 @@ async function createPairAnimation(start, end, seconds, loop, pitStop, maxSegmen
   const fromBackground = from.background ?? "none";
   const toBackground = to.background ?? "none";
   const background = output.createElementNS(SVG_NS, "rect");
-  background.setAttribute("width", "1024");
-  background.setAttribute("height", "1024");
+  background.setAttribute("width", String(CANVAS_WIDTH));
+  background.setAttribute("height", String(CANVAS_HEIGHT));
   background.setAttribute("fill", fromBackground);
   if (fromBackground !== toBackground) {
     const animation = output.createElementNS(SVG_NS, "animate");
@@ -493,9 +509,9 @@ export async function createAnimation(files, seconds, loop, pitStop, maxSegmentL
   const totalDuration = pairCount * segmentDuration;
   const output = document.implementation.createDocument(SVG_NS, "svg");
   const root = output.documentElement;
-  root.setAttribute("width", "1024");
-  root.setAttribute("height", "1024");
-  root.setAttribute("viewBox", "0 0 1024 1024");
+  root.setAttribute("width", String(CANVAS_WIDTH));
+  root.setAttribute("height", String(CANVAS_HEIGHT));
+  root.setAttribute("viewBox", `0 0 ${CANVAS_WIDTH} ${CANVAS_HEIGHT}`);
   root.setAttribute("role", "img");
   root.setAttribute(
     "aria-label",

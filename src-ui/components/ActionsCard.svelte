@@ -3,6 +3,7 @@
   export let status;
   export let onPreview;
   export let onDownload;
+  export let onMakeVideo;
 </script>
 
 <section class="card">
@@ -10,6 +11,7 @@
     <div class="actions">
       <button type="submit" disabled={generating}>Preview</button>
       <button type="button" disabled={generating} onclick={onDownload}>Download</button>
+      <button type="button" disabled={generating} onclick={onMakeVideo}>Create MP4 (H.264)</button>
     </div>
   </form>
   {#if status}

@@ -150,6 +150,35 @@
       generating = false;
     }
   }
+
+  async function downloadVideo() {
+    status = "";
+    generating = true;
+    try {
+      const svg = await getGeneratedSvg();
+      const response = await fetch("/api/videos", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ svg, fps: 60, resolution: "1920x1080" }),
+      });
+      if (!response.ok) {
+        const result = await response.json();
+        throw new Error(result.error ?? "Could not create MP4 video.");
+      }
+
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = generatedName.replace(/\.svg$/i, ".mp4");
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      status = "H.264 MP4 video downloaded.";
+    } catch (error) {
+      status = error.message;
+    } finally {
+      generating = false;
+    }
+  }
 </script>
 
 <svelte:head>
@@ -193,6 +222,7 @@
         {status}
         onPreview={previewTransition}
         onDownload={downloadTransition}
+        onMakeVideo={downloadVideo}
       />
     </div>
   </div>
