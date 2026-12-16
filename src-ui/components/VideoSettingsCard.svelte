@@ -2,8 +2,10 @@
   export let videoFps;
   export let videoResolution;
   export let videoFormat;
+  export let videoTime;
   export let videoFilename;
   export let transparentBackground;
+  export let onVideoTimeInput;
   export let onFilenameInput;
 </script>
 
@@ -43,6 +45,17 @@
     </select>
   </label>
 
+  <label class="choice-option">
+    Video time (seconds)
+    <input
+      type="number"
+      min="0.1"
+      step="any"
+      bind:value={videoTime}
+      oninput={onVideoTimeInput}
+    />
+  </label>
+
   <label class="transparent-option">
     <span>Transparent background</span>
     <input type="checkbox" bind:checked={transparentBackground} />
@@ -63,8 +76,8 @@
   .card {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 20px;
-    padding: 24px;
+    gap: 12px;
+    padding: 20px;
     background: white;
     border: 1px solid #dedbd6;
     border-radius: 12px;
@@ -100,7 +113,7 @@
     margin: 0;
   }
 
-  @media (max-width: 1100px) {
+  @container (max-width: 600px) {
     .card {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }

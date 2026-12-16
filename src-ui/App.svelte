@@ -8,6 +8,16 @@
   import { createFileManager } from "./helpers/fileManager.js";
   import { createAnimation } from "./helpers/svgTransformer.js";
 
+  function calculateAnimationDuration(fileCount, loop, transition, pitStop) {
+    if (fileCount < 2 || !Number.isFinite(transition) || transition < 0.1 ||
+        !Number.isFinite(pitStop) || pitStop < 0) {
+      return null;
+    }
+
+    const segmentCount = loop ? fileCount : fileCount - 1;
+    return segmentCount * (transition + pitStop + 0.001);
+  }
+
   let sourceFiles = $state([]);
   let loopEnabled = $state(true);
   let transitionSeconds = $state(1);
@@ -16,8 +26,10 @@
   let videoFps = $state(30);
   let videoResolution = $state("1920x1080");
   let videoFormat = $state("mp4");
+  let videoTime = $state(1);
   let videoFilename = $state("animation");
   let transparentBackground = $state(false);
+  let videoTimeEdited = $state(false);
   let videoFilenameEdited = false;
   let status = $state("");
   let copyStatus = $state("");
@@ -28,6 +40,18 @@
   let enlargedSource = $state(null);
   let generatedSvg = $state("");
   let generatedName = "";
+  let estimatedSvgDuration = $derived(calculateAnimationDuration(
+    sourceFiles.length,
+    loopEnabled,
+    Number(transitionSeconds),
+    Number(pitStopSeconds),
+  ));
+
+  $effect(() => {
+    if (!videoTimeEdited && estimatedSvgDuration !== null) {
+      videoTime = estimatedSvgDuration;
+    }
+  });
 
   onDestroy(() => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -163,6 +187,9 @@
     status = "";
     generating = true;
     try {
+      if (!Number.isFinite(Number(videoTime)) || Number(videoTime) < 0.1) {
+        throw new Error("Video time must be at least 0.1 seconds.");
+      }
       const svg = await getGeneratedSvg();
       const response = await fetch("/api/videos", {
         method: "POST",
@@ -172,6 +199,7 @@
           fps: Number(videoFps),
           resolution: videoResolution,
           format: videoFormat,
+          duration: Number(videoTime),
           transparent: transparentBackground,
         }),
       });
@@ -205,23 +233,37 @@
 </svelte:head>
 
 <main>
-  <h1>SVG transition generator</h1>
+  <header class="app-header">
+    <h1>SVG transition generator</h1>
+    <ActionsCard
+      {generating}
+      {status}
+      onPreview={previewTransition}
+      onDownload={downloadTransition}
+      onMakeVideo={downloadVideo}
+      {videoFormat}
+    />
+  </header>
 
   <div class="workspace">
     <div class="settings-column">
-      <UploadCard
-        files={sourceFiles}
-        onAddFiles={fileManager.selectFiles}
-        onRemoveFile={fileManager.removeFile}
-        onMoveFile={fileManager.moveFile}
-        onPreviewSource={openSourcePreview}
-      />
       <SvgSettingsCard
         bind:loopEnabled
         bind:transitionSeconds
         bind:pitStopSeconds
         bind:maxSegmentLength
+        estimatedDuration={estimatedSvgDuration}
         onChange={invalidateGenerated}
+      />
+      <VideoSettingsCard
+        bind:videoFps
+        bind:videoResolution
+        bind:videoFormat
+        bind:videoTime
+        bind:videoFilename
+        bind:transparentBackground
+        onVideoTimeInput={() => (videoTimeEdited = true)}
+        onFilenameInput={() => (videoFilenameEdited = true)}
       />
     </div>
     <div class="result-column">
@@ -235,23 +277,16 @@
         onOpenPreview={openSourcePreview}
         onClosePreview={closeSourcePreview}
       />
-      <VideoSettingsCard
-        bind:videoFps
-        bind:videoResolution
-        bind:videoFormat
-        bind:videoFilename
-        bind:transparentBackground
-        onFilenameInput={() => (videoFilenameEdited = true)}
-      />
-      <ActionsCard
-        {generating}
-        {status}
-        onPreview={previewTransition}
-        onDownload={downloadTransition}
-        onMakeVideo={downloadVideo}
-        {videoFormat}
-      />
     </div>
+  </div>
+  <div class="files-area">
+    <UploadCard
+      files={sourceFiles}
+      onAddFiles={fileManager.selectFiles}
+      onRemoveFile={fileManager.removeFile}
+      onMoveFile={fileManager.moveFile}
+      onPreviewSource={openSourcePreview}
+    />
   </div>
 </main>
 
@@ -265,12 +300,27 @@
 
   :global(body) {
     max-width: 1440px;
-    margin: 48px auto;
+    margin: 24px auto;
     padding: 0 20px;
   }
 
+  .app-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+  }
+
   h1 {
-    margin-bottom: 8px;
+    margin: 0;
+  }
+
+  @media (max-width: 900px) {
+    .app-header {
+      align-items: flex-start;
+      flex-direction: column;
+      gap: 16px;
+    }
   }
 
   :global(p),
@@ -281,19 +331,24 @@
   .workspace {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-    gap: 28px;
-    margin-top: 28px;
+    gap: 20px;
+    margin-top: 16px;
     align-items: start;
   }
 
   .settings-column {
     display: grid;
-    gap: 20px;
+    gap: 12px;
+    container-type: inline-size;
   }
 
   .result-column {
     display: grid;
-    gap: 20px;
+    gap: 12px;
+  }
+
+  .files-area {
+    margin-top: 16px;
   }
 
   :global(input),

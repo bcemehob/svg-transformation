@@ -34,16 +34,20 @@
   {#if copyStatus}
     <p class="copy-status" role="status" aria-live="polite">{copyStatus}</p>
   {/if}
-  {#if previewUrl}
-    <button
-      class="result-preview-button"
-      type="button"
-      aria-label={`Show larger preview of ${previewName}`}
-      onclick={() => onOpenPreview(previewUrl, previewName)}
-    >
-      <img src={previewUrl} alt={`Animation: ${previewName}`} />
-    </button>
-  {/if}
+  <div class="preview-frame">
+    {#if previewUrl}
+      <button
+        class="result-preview-button"
+        type="button"
+        aria-label={`Show larger preview of ${previewName}`}
+        onclick={() => onOpenPreview(previewUrl, previewName)}
+      >
+        <img src={previewUrl} alt={`Animation: ${previewName}`} />
+      </button>
+    {:else}
+      <div class="preview-placeholder">Preview will appear here</div>
+    {/if}
+  </div>
 </section>
 
 <dialog
@@ -64,7 +68,7 @@
   .card {
     display: grid;
     gap: 12px;
-    padding: 24px;
+    padding: 20px;
     background: white;
     border: 1px solid #dedbd6;
     border-radius: 12px;
@@ -102,13 +106,30 @@
     margin: 0 0 12px;
   }
 
-  .result-preview-button {
-    display: block;
+  .preview-frame {
     width: 100%;
-    padding: 0;
+    aspect-ratio: 16 / 9;
     overflow: hidden;
     border: 1px solid #dedbd6;
     border-radius: 8px;
+    background: white;
+  }
+
+  .preview-placeholder {
+    display: grid;
+    width: 100%;
+    height: 100%;
+    place-items: center;
+    background: #f4f3f0;
+    color: #625e59;
+  }
+
+  .result-preview-button {
+    display: block;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
     background: white;
     cursor: zoom-in;
   }
@@ -116,7 +137,7 @@
   .result-preview-button img {
     display: block;
     width: 100%;
-    aspect-ratio: 16 / 9;
+    height: 100%;
     object-fit: contain;
   }
 

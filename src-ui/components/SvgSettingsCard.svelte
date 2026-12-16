@@ -3,7 +3,14 @@
   export let transitionSeconds;
   export let pitStopSeconds;
   export let maxSegmentLength;
+  export let estimatedDuration;
   export let onChange;
+
+  $: durationSummary = estimatedDuration === null
+    ? "Overall duration: — (check SVG and timing settings)"
+    : loopEnabled
+      ? `Overall duration: infinite (cycle: ${estimatedDuration.toFixed(2)} s)`
+      : `Overall duration: ${estimatedDuration.toFixed(2)} s`;
 </script>
 
 <section class="card" aria-labelledby="settings-heading">
@@ -48,13 +55,14 @@
     <small>Lower is smoother transition and larger files.</small>
   </label>
 
+  <p class="duration-summary" aria-live="polite">{durationSummary}</p>
 </section>
 
 <style>
   .card {
     display: grid;
-    gap: 20px;
-    padding: 24px;
+    gap: 12px;
+    padding: 20px;
     background: white;
     border: 1px solid #dedbd6;
     border-radius: 12px;
@@ -90,6 +98,11 @@
   .duration-option small {
     grid-column: 1 / -1;
     font-weight: 400;
+  }
+
+  .duration-summary {
+    margin: 0;
+    font-weight: 600;
   }
 
 </style>

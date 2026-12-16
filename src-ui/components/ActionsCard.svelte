@@ -7,7 +7,7 @@
   export let onMakeVideo;
 </script>
 
-<section class="card">
+<section class="actions-card">
   <form onsubmit={onPreview}>
     <div class="actions">
       <button type="submit" disabled={generating}>Preview</button>
@@ -23,13 +23,10 @@
 </section>
 
 <style>
-  .card {
+  .actions-card {
     display: grid;
-    gap: 20px;
-    padding: 24px;
-    background: white;
-    border: 1px solid #dedbd6;
-    border-radius: 12px;
+    justify-items: end;
+    gap: 8px;
   }
 
   form {
@@ -38,12 +35,28 @@
 
   .actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
+    gap: 8px;
+  }
+
+  :global(.actions-card button) {
+    padding: 6px 12px;
+    font-size: 0.9rem;
   }
 
   .status {
-    min-height: 1.5em;
     margin: 0;
+    text-align: right;
+  }
+
+  @media (max-width: 900px) {
+    .actions-card {
+      justify-items: start;
+    }
+
+    .status {
+      text-align: left;
+    }
   }
 </style>

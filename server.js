@@ -89,10 +89,17 @@ function validateVideoRequest(body) {
     throw Object.assign(new Error("`transparent` must be a boolean."), { status: 400 });
   }
 
-  return { svg: body.svg, fps, resolution, format, transparent };
+  const duration = body.duration;
+  if (duration !== undefined && (!Number.isFinite(duration) || duration < 0.1)) {
+    throw Object.assign(new Error("`duration` must be a number of at least 0.1 seconds."), {
+      status: 400,
+    });
+  }
+
+  return { svg: body.svg, fps, resolution, format, transparent, duration };
 }
 
-async function createVideo({ svg, fps, resolution, format, transparent }) {
+async function createVideo({ svg, fps, resolution, format, transparent, duration }) {
   const workDir = await mkdtemp(join(tmpdir(), "svg-video-"));
   const outputDir = join(workDir, "out");
   await mkdir(outputDir);
@@ -109,6 +116,7 @@ async function createVideo({ svg, fps, resolution, format, transparent }) {
         "input.svg",
         String(fps),
         "./out",
+        ...(duration === undefined ? [] : ["--duration", String(duration)]),
         "--resolution", 
         resolution,
         "--format",
