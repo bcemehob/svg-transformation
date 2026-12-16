@@ -2,8 +2,9 @@
   import { onDestroy, onMount } from "svelte";
   import ActionsCard from "./components/ActionsCard.svelte";
   import PreviewCard from "./components/PreviewCard.svelte";
-  import SettingsCard from "./components/SettingsCard.svelte";
+  import SvgSettingsCard from "./components/SvgSettingsCard.svelte";
   import UploadCard from "./components/UploadCard.svelte";
+  import VideoSettingsCard from "./components/VideoSettingsCard.svelte";
   import { createFileManager } from "./helpers/fileManager.js";
   import { createAnimation } from "./helpers/svgTransformer.js";
 
@@ -12,6 +13,12 @@
   let transitionSeconds = $state(1);
   let pitStopSeconds = $state(2);
   let maxSegmentLength = $state(15);
+  let videoFps = $state(30);
+  let videoResolution = $state("1920x1080");
+  let videoFormat = $state("mp4");
+  let videoFilename = $state("animation");
+  let transparentBackground = $state(false);
+  let videoFilenameEdited = false;
   let status = $state("");
   let copyStatus = $state("");
   let generating = $state(false);
@@ -108,6 +115,7 @@
       const firstName = files[0].name.replace(/\.svg$/i, "");
       const lastName = files.at(-1).name.replace(/\.svg$/i, "");
       generatedName = `${firstName}-to-${lastName}.svg`;
+      if (!videoFilenameEdited) videoFilename = `${firstName}-to-${lastName}`;
     }
     return generatedSvg;
   }
@@ -159,20 +167,30 @@
       const response = await fetch("/api/videos", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ svg, fps: 60, resolution: "1920x1080" }),
+        body: JSON.stringify({
+          svg,
+          fps: Number(videoFps),
+          resolution: videoResolution,
+          format: videoFormat,
+          transparent: transparentBackground,
+        }),
       });
       if (!response.ok) {
         const result = await response.json();
-        throw new Error(result.error ?? "Could not create MP4 video.");
+        throw new Error(result.error ?? "Could not create the output animation.");
       }
 
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
       link.href = url;
-      link.download = generatedName.replace(/\.svg$/i, ".mp4");
+      const baseName = videoFilename.trim()
+        .replace(/\.[^.]+$/, "")
+        .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-")
+        .trim() || "animation";
+      link.download = `${baseName}.${videoFormat}`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      status = "H.264 MP4 video downloaded.";
+      status = `${videoFormat.toUpperCase()} animation downloaded.`;
     } catch (error) {
       status = error.message;
     } finally {
@@ -198,7 +216,7 @@
         onMoveFile={fileManager.moveFile}
         onPreviewSource={openSourcePreview}
       />
-      <SettingsCard
+      <SvgSettingsCard
         bind:loopEnabled
         bind:transitionSeconds
         bind:pitStopSeconds
@@ -217,12 +235,21 @@
         onOpenPreview={openSourcePreview}
         onClosePreview={closeSourcePreview}
       />
+      <VideoSettingsCard
+        bind:videoFps
+        bind:videoResolution
+        bind:videoFormat
+        bind:videoFilename
+        bind:transparentBackground
+        onFilenameInput={() => (videoFilenameEdited = true)}
+      />
       <ActionsCard
         {generating}
         {status}
         onPreview={previewTransition}
         onDownload={downloadTransition}
         onMakeVideo={downloadVideo}
+        {videoFormat}
       />
     </div>
   </div>

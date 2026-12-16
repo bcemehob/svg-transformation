@@ -7,7 +7,7 @@
 </script>
 
 <section class="card" aria-labelledby="settings-heading">
-  <h2 id="settings-heading">Settings</h2>
+  <h2 id="settings-heading">SVG settings</h2>
 
   <label class="loop-option">
     <input type="checkbox" bind:checked={loopEnabled} onchange={onChange} />
@@ -47,6 +47,7 @@
     />
     <small>Lower is smoother transition and larger files.</small>
   </label>
+
 </section>
 
 <style>
@@ -90,4 +91,5 @@
     grid-column: 1 / -1;
     font-weight: 400;
   }
+
 </style>

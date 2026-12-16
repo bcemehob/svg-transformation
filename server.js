@@ -9,8 +9,19 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const MAX_BODY_BYTES = 20 * 1024 * 1024;
-const DEFAULT_FPS = 60;
+const DEFAULT_FPS = 30;
 const DEFAULT_RESOLUTION = "1920x1080";
+const VIDEO_FORMATS = new Set(["webm", "mp4", "mkv", "mov", "webp", "gif", "apng", "png"]);
+const VIDEO_CONTENT_TYPES = {
+  webm: "video/webm",
+  mp4: "video/mp4",
+  mkv: "video/x-matroska",
+  mov: "video/quicktime",
+  webp: "image/webp",
+  gif: "image/gif",
+  apng: "image/apng",
+  png: "image/png",
+};
 
 function sendJson(response, status, value) {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8" });
@@ -68,10 +79,20 @@ function validateVideoRequest(body) {
     );
   }
 
-  return { svg: body.svg, fps, resolution };
+  const format = body.format ?? "mp4";
+  if (typeof format !== "string" || !VIDEO_FORMATS.has(format)) {
+    throw Object.assign(new Error("`format` must be a supported output format."), { status: 400 });
+  }
+
+  const transparent = body.transparent ?? false;
+  if (typeof transparent !== "boolean") {
+    throw Object.assign(new Error("`transparent` must be a boolean."), { status: 400 });
+  }
+
+  return { svg: body.svg, fps, resolution, format, transparent };
 }
 
-async function createVideo({ svg, fps, resolution }) {
+async function createVideo({ svg, fps, resolution, format, transparent }) {
   const workDir = await mkdtemp(join(tmpdir(), "svg-video-"));
   const outputDir = join(workDir, "out");
   await mkdir(outputDir);
@@ -91,17 +112,19 @@ async function createVideo({ svg, fps, resolution }) {
         "--resolution", 
         resolution,
         "--format",
-        "mp4",
+        format,
+        ...(transparent ? ["--transparent"] : []),
       ],
       { cwd: workDir, timeout: 300_000, maxBuffer: 10 * 1024 * 1024 },
     );
 
     const outputFiles = await readdir(outputDir);
-    const videoName = outputFiles.find((name) => name.toLowerCase().endsWith(".mp4"));
-    if (!videoName) throw new Error("The video renderer did not produce an MP4 file.");
+    const videoName = outputFiles.find((name) => name.toLowerCase().endsWith(`.${format}`));
+    if (!videoName) throw new Error(`The video renderer did not produce a ${format} file.`);
 
     return {
       path: join(outputDir, videoName),
+      format,
       cleanup: () => rm(workDir, { recursive: true, force: true }),
     };
   } catch (error) {
@@ -126,9 +149,9 @@ const server = createServer(async (request, response) => {
     video = await createVideo(input);
     const fileInfo = await stat(video.path);
     response.writeHead(200, {
-      "content-type": "video/mp4",
+      "content-type": VIDEO_CONTENT_TYPES[video.format],
       "content-length": fileInfo.size,
-      "content-disposition": 'attachment; filename="animation.mp4"',
+      "content-disposition": `attachment; filename="animation.${video.format}"`,
     });
     await pipeline(createReadStream(video.path), response);
   } catch (error) {
